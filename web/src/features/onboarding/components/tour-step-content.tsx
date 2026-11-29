@@ -21,6 +21,7 @@ import { Compass, ExternalLink } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CommunitySupportDialog } from '@/components/community-support-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -94,6 +95,7 @@ type TourStepContentProps = {
   /** A card in the middle of the window: larger type and buttons. */
   card: boolean
   onSkip: () => void
+  onSupportOpenChange?: (open: boolean) => void
 }
 
 /** The guide bubble's text and buttons for one tour step. */
@@ -238,6 +240,22 @@ export function TourStepContent(props: TourStepContentProps) {
         )}
         <div className='flex flex-wrap gap-2'>{actions}</div>
       </div>
+      {props.onSupportOpenChange && (
+        <div className='border-border/70 border-t pt-2'>
+          <CommunitySupportDialog
+            onOpenChange={props.onSupportOpenChange}
+            trigger={
+              <Button
+                variant='link'
+                size='sm'
+                className='h-auto px-0 text-start whitespace-normal'
+              >
+                {t('Stuck? Get help in the group')}
+              </Button>
+            }
+          />
+        </div>
+      )}
     </>
   )
 }

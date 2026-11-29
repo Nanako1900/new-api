@@ -30,6 +30,7 @@ import type { UpdateOptionRequest, UpdatePasskeyDomainsRequest } from '../types'
 const STATUS_RELATED_KEYS = new Set([
   'HeaderNavModules',
   'HomeHeroVisual',
+  'CommunitySupportQRCode',
   'SidebarModulesAdmin',
   'Notice',
   'LogConsumeEnabled',

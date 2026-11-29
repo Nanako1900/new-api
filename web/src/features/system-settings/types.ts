@@ -157,6 +157,7 @@ export type SiteSettings = {
   HeaderNavModules: string
   SidebarModulesAdmin: string
   HomeHeroVisual: string
+  CommunitySupportQRCode: string
 }
 
 export type AuthSettings = {

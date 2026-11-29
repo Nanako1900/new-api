@@ -22,6 +22,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { useCommunitySupportEnabled } from '@/hooks/use-community-support-enabled'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   selectOnboardingProgress,
@@ -73,6 +74,8 @@ export function OnboardingTour() {
   const [view, setView] = useState<TourView>({ step: null, target: null })
   const [confirmingSkip, setConfirmingSkip] = useState(false)
   const [nudge, setNudge] = useState(0)
+  const [supportOpen, setSupportOpen] = useState(false)
+  const supportEnabled = useCommunitySupportEnabled()
 
   const activeRun = run && run.userId === userId ? run : null
 
@@ -85,7 +88,7 @@ export function OnboardingTour() {
   // Steps follow drawers and dialogs opening, and targets move while they
   // animate in, so the page is read on every frame while the tour runs.
   useEffect(() => {
-    if (!activeRun) return
+    if (!activeRun || supportOpen) return
     let frame = 0
     let shown = ''
     const follow = () => {
@@ -101,7 +104,7 @@ export function OnboardingTour() {
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [activeRun, pathname])
+  }, [activeRun, pathname, supportOpen])
 
   if (!activeRun) return null
 
@@ -143,6 +146,7 @@ export function OnboardingTour() {
           target={view.target}
           nudge={nudge}
           inDialog={DIALOG_STEPS.has(step)}
+          paused={supportOpen}
           card={view.target === null}
           label={t('Getting started')}
           onBlockedClick={() => setNudge((value) => value + 1)}
@@ -152,6 +156,9 @@ export function OnboardingTour() {
             targetFound={view.target !== null}
             card={view.target === null}
             onSkip={() => setConfirmingSkip(true)}
+            onSupportOpenChange={
+              supportEnabled || supportOpen ? setSupportOpen : undefined
+            }
           />
         </TourLayer>,
         document.body

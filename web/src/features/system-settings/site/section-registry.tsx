@@ -28,6 +28,7 @@ import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { CommunitySupportSection } from './community-support-section'
 import { HomeHeroSection } from './home-hero-section'
 
 const SITE_SECTIONS = [
@@ -67,6 +68,13 @@ const SITE_SECTIONS = [
     titleKey: 'System Notice',
     build: (settings: SiteSettings) => (
       <NoticeSection defaultValue={settings.Notice ?? ''} />
+    ),
+  },
+  {
+    id: 'community-support',
+    titleKey: 'Community support',
+    build: (settings: SiteSettings) => (
+      <CommunitySupportSection defaultValue={settings.CommunitySupportQRCode} />
     ),
   },
   {
