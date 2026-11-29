@@ -21,14 +21,9 @@ import { useState, useEffect, useCallback } from 'react'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getTopupInfo } from '../api'
-import {
-  generatePresetAmounts,
-  mergePresetAmounts,
-  getMinTopupAmount,
-} from '../lib'
+import { isTopupMethodEnabled } from '../lib/topup-amount'
 import type {
   TopupInfo,
-  PresetAmount,
   CreemProduct,
   PaymentMethod,
   WaffoPayMethod,
@@ -55,11 +50,8 @@ function parseJsonArray(data: unknown): unknown[] {
   return []
 }
 
-function parsePaymentMethods(
-  data: unknown,
-  stripeMinTopup: number
-): PaymentMethod[] {
-  return parseJsonArray(data)
+function parsePaymentMethods(info: TopupInfo): PaymentMethod[] {
+  return parseJsonArray(info.pay_methods)
     .filter(
       (item): item is Record<string, unknown> =>
         !!item && typeof item === 'object'
@@ -74,13 +66,16 @@ function parsePaymentMethods(
         type,
         color: typeof item.color === 'string' ? item.color : undefined,
         icon: typeof item.icon === 'string' ? item.icon : undefined,
-        min_topup:
-          type === 'stripe' && normalizedMinTopup <= 0
-            ? stripeMinTopup
-            : normalizedMinTopup,
+        min_topup: normalizedMinTopup,
       }
     })
-    .filter((item) => item.name && item.type && item.type !== 'waffo')
+    .filter(
+      (item) =>
+        item.name &&
+        item.type &&
+        item.type !== 'waffo' &&
+        isTopupMethodEnabled(info, item.type)
+    )
 }
 
 function parseWaffoPayMethods(data: unknown): WaffoPayMethod[] {
@@ -167,7 +162,6 @@ function parseDiscountMap(data: unknown): Record<number, number> {
 
 export function useTopupInfo() {
   const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
-  const [presetAmounts, setPresetAmounts] = useState<PresetAmount[]>([])
   const [loading, setLoading] = useState(true)
 
   const fetchTopupInfo = useCallback(async () => {
@@ -183,10 +177,7 @@ export function useTopupInfo() {
 
       const processedData: TopupInfo = {
         ...response.data,
-        pay_methods: parsePaymentMethods(
-          response.data.pay_methods,
-          response.data.stripe_min_topup
-        ),
+        pay_methods: parsePaymentMethods(response.data),
         amount_options: parseAmountOptions(response.data.amount_options),
         discount: parseDiscountMap(response.data.discount),
         creem_products: parseCreemProducts(response.data.creem_products),
@@ -196,18 +187,6 @@ export function useTopupInfo() {
       }
 
       setTopupInfo(processedData)
-
-      if (processedData.amount_options.length > 0) {
-        const customPresets = mergePresetAmounts(
-          processedData.amount_options,
-          processedData.discount || {}
-        )
-        setPresetAmounts(customPresets)
-      } else {
-        const minTopup = getMinTopupAmount(processedData)
-        const defaultPresets = generatePresetAmounts(minTopup)
-        setPresetAmounts(defaultPresets)
-      }
     } catch (err) {
       handleServerError(err)
     } finally {
@@ -229,7 +208,6 @@ export function useTopupInfo() {
 
   return {
     topupInfo,
-    presetAmounts,
     loading,
     refetch: fetchTopupInfo,
   }

@@ -16,13 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 // MeowAPI: console page look (large title) for the wallet.
 import { MeowSectionLayout as SectionPageLayout } from '@/components/meow-section-layout'
 import { AffiliateCard } from '@/features/affiliate/components/affiliate-card'
 import { getSelf } from '@/lib/api'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
@@ -33,7 +34,7 @@ import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { MeowWalletStatsCard as WalletStatsCard } from './components/meow-wallet-stats-card'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
-import { PAYMENT_TYPES } from './constants'
+import { DEFAULT_MIN_TOPUP, PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
   usePayment,
@@ -47,13 +48,15 @@ import {
 import {
   getDefaultPaymentType,
   rechargePromotion,
+  generatePresetAmounts,
+  mergePresetAmounts,
   getMinTopupAmount,
+  getMethodTopup,
   dispatchSelectedPayment,
 } from './lib'
 import type {
   UserWalletData,
   PaymentMethod,
-  PresetAmount,
   CreemProduct,
   WaffoPayMethod,
 } from './types'
@@ -66,16 +69,14 @@ export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
-  const [topupAmount, setTopupAmount] = useState(0)
-  const [stripeAmountCNY, setStripeAmountCNY] = useState(100)
+  const currency = useSystemConfigStore((state) => state.config.currency)
+  const [inputAmount, setInputAmount] = useState<number | null>(null)
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
     useState<PaymentMethod>()
   const [selectedWaffoMethodIndex, setSelectedWaffoMethodIndex] = useState<
     number | null
   >(null)
-  const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
-  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
@@ -84,11 +85,10 @@ export function Wallet(props: WalletProps) {
     useState<CreemProduct | null>(null)
   const [showSubscriptionPanel, setShowSubscriptionPanel] = useState(true)
 
-  const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+  const { topupInfo, loading: topupLoading } = useTopupInfo()
 
   const {
-    amount: paymentAmount,
-    stripeQuote,
+    quote,
     invalidateQuote,
     calculating,
     processing,
@@ -136,101 +136,70 @@ export function Wallet(props: WalletProps) {
     }
   }, [props.initialShowHistory])
 
-  // Initialize topup amount when topup info is loaded
-  const topupAmountInitializedRef = useRef(false)
-  useEffect(() => {
-    if (topupInfo && !topupAmountInitializedRef.current) {
-      topupAmountInitializedRef.current = true
-      const minTopup = getMinTopupAmount(topupInfo)
-      setTopupAmount(minTopup)
-      if (topupInfo.stripe_gbp_enabled) {
-        setStripeAmountCNY(
-          Math.max(
-            100,
-            Math.ceil(
-              topupInfo.stripe_min_topup *
-                (topupInfo.stripe_usd_exchange_rate ?? 1)
-            )
-          )
-        )
-      }
-
-      // Calculate initial payment amount with default payment type
-      const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      if (
-        !topupInfo.stripe_gbp_enabled ||
-        defaultPaymentType !== PAYMENT_TYPES.STRIPE
-      ) {
-        calculatePaymentAmount(minTopup, defaultPaymentType)
-      }
-    }
-  }, [topupInfo, calculatePaymentAmount])
-
-  // Get current payment type (selected or default)
-  const getCurrentPaymentType = useCallback(() => {
-    return selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
-  }, [selectedPaymentMethod, topupInfo])
-
+  const paymentType =
+    selectedPaymentMethod?.type ?? getDefaultPaymentType(topupInfo)
+  const selectedButton =
+    selectedWaffoMethodIndex === null
+      ? paymentType
+      : `waffo-${selectedWaffoMethodIndex}`
   const stripeGBPCurrent =
-    !!topupInfo?.stripe_gbp_enabled &&
-    getCurrentPaymentType() === PAYMENT_TYPES.STRIPE
-  const currentTopupAmount = stripeGBPCurrent ? stripeAmountCNY : topupAmount
+    !!topupInfo?.stripe_gbp_enabled && paymentType === PAYMENT_TYPES.STRIPE
+  const minimum = getMinTopupAmount(topupInfo, stripeGBPCurrent, currency)
+  const topupAmount =
+    inputAmount ??
+    Math.max(
+      stripeGBPCurrent ? 100 : DEFAULT_MIN_TOPUP,
+      minimum ?? DEFAULT_MIN_TOPUP
+    )
+  const presetAmounts = topupInfo?.amount_options.length
+    ? mergePresetAmounts(topupInfo.amount_options, topupInfo.discount)
+    : generatePresetAmounts(minimum)
+  const selectedTopup =
+    topupInfo &&
+    selectedPaymentMethod &&
+    getMethodTopup(
+      topupInfo,
+      selectedPaymentMethod,
+      topupAmount,
+      stripeGBPCurrent,
+      currency
+    )
+  const canConfirm =
+    !!selectedTopup?.eligible &&
+    quote?.paymentType === paymentType &&
+    quote.requestAmount === selectedTopup.amount
 
-  // Handle preset selection
-  const handleSelectPreset = (preset: PresetAmount) => {
-    if (stripeGBPCurrent) setStripeAmountCNY(preset.value)
-    else setTopupAmount(preset.value)
-    setSelectedPreset(preset.value)
-    if (stripeGBPCurrent) invalidateQuote()
-    else calculatePaymentAmount(preset.value, getCurrentPaymentType())
+  const changeAmount = (value: number, preset: number | null) => {
+    invalidateQuote()
+    setInputAmount(value)
+    setSelectedPreset(preset)
   }
 
-  // Handle topup amount change
-  const handleTopupAmountChange = (amount: number) => {
-    if (stripeGBPCurrent) setStripeAmountCNY(amount)
-    else setTopupAmount(amount)
-    setSelectedPreset(null)
-    if (stripeGBPCurrent) invalidateQuote()
-    else calculatePaymentAmount(amount, getCurrentPaymentType())
-  }
-
-  // Handle payment method selection
-  const handlePaymentMethodSelect = async (method: PaymentMethod) => {
-    const isGBP =
-      !!topupInfo?.stripe_gbp_enabled && method.type === PAYMENT_TYPES.STRIPE
-    let requestedAmount = isGBP ? stripeAmountCNY : topupAmount
-    if (isGBP && !stripeGBPCurrent) {
-      requestedAmount = Math.round(
-        topupAmount * (topupInfo?.stripe_usd_exchange_rate ?? 1)
-      )
-      setStripeAmountCNY(requestedAmount)
-    } else if (!isGBP && stripeGBPCurrent) {
-      requestedAmount = Math.floor(
-        stripeAmountCNY / (topupInfo?.stripe_usd_exchange_rate ?? 1)
-      )
-      setTopupAmount(requestedAmount)
-    }
+  const handlePaymentMethodSelect = (
+    method: PaymentMethod,
+    waffoIndex: number | null = null
+  ) => {
+    if (!topupInfo) return
+    const target = getMethodTopup(
+      topupInfo,
+      method,
+      topupAmount,
+      stripeGBPCurrent,
+      currency
+    )
+    if (!target?.eligible) return
+    setInputAmount(target.amount)
     setSelectedPreset(null)
     setSelectedPaymentMethod(method)
-    setSelectedWaffoMethodIndex(null)
-    setPaymentLoading(method.type)
-    try {
-      const minTopup = getMinTopupAmount(topupInfo)
-      if (!isGBP && requestedAmount < minTopup) return
-      const total = await calculatePaymentAmount(requestedAmount, method.type)
-      if (!isGBP || total > 0) setConfirmDialogOpen(true)
-    } finally {
-      setPaymentLoading(null)
-    }
+    setSelectedWaffoMethodIndex(waffoIndex)
+    void calculatePaymentAmount(target.amount, method.type)
   }
 
-  // Handle payment confirmation
   const handlePaymentConfirm = async () => {
-    if (!selectedPaymentMethod) return
-
+    if (!canConfirm || !selectedPaymentMethod || !quote) return
     const success = await dispatchSelectedPayment(
       selectedPaymentMethod,
-      currentTopupAmount,
+      quote.requestAmount,
       selectedWaffoMethodIndex,
       {
         regular: processPayment,
@@ -239,9 +208,8 @@ export function Wallet(props: WalletProps) {
         nanakoPay: processNanakoPayPayment,
       }
     )
-
     if (success) {
-      setConfirmDialogOpen(false)
+      invalidateQuote()
       await fetchUser()
     }
   }
@@ -284,35 +252,16 @@ export function Wallet(props: WalletProps) {
     }
   }
 
-  const handleWaffoMethodSelect = async (
-    method: WaffoPayMethod,
-    index: number
-  ) => {
-    const requestedAmount = stripeGBPCurrent
-      ? Math.floor(stripeAmountCNY / (topupInfo?.stripe_usd_exchange_rate ?? 1))
-      : topupAmount
-    setTopupAmount(requestedAmount)
-    setSelectedPreset(null)
-    const loadingKey = `waffo-${index}`
-    setSelectedPaymentMethod({
-      name: method.name,
-      type: PAYMENT_TYPES.WAFFO,
-      icon: method.icon,
-    })
-    setSelectedWaffoMethodIndex(index)
-    setPaymentLoading(loadingKey)
-
-    try {
-      await calculatePaymentAmount(requestedAmount, PAYMENT_TYPES.WAFFO)
-      setConfirmDialogOpen(true)
-    } finally {
-      setPaymentLoading(null)
-    }
+  const handleWaffoMethodSelect = (method: WaffoPayMethod, index: number) => {
+    handlePaymentMethodSelect(
+      { name: method.name, type: PAYMENT_TYPES.WAFFO, icon: method.icon },
+      index
+    )
   }
 
   const promotion = stripeGBPCurrent
-    ? stripeQuote
-    : rechargePromotion(topupInfo, currentTopupAmount, false)
+    ? quote?.stripe
+    : rechargePromotion(topupInfo, topupAmount, false)
   const discountRate = Math.min(
     topupInfo?.discount?.[topupAmount] || 1,
     (promotion?.pay_percent ?? 100) / 100
@@ -345,12 +294,14 @@ export function Wallet(props: WalletProps) {
                   topupInfo={topupInfo}
                   presetAmounts={presetAmounts}
                   selectedPreset={selectedPreset}
-                  onSelectPreset={handleSelectPreset}
-                  topupAmount={currentTopupAmount}
+                  onSelectPreset={(preset) =>
+                    changeAmount(preset.value, preset.value)
+                  }
+                  topupAmount={topupAmount}
                   cnyAmounts={stripeGBPCurrent}
-                  onTopupAmountChange={handleTopupAmountChange}
+                  onTopupAmountChange={(value) => changeAmount(value, null)}
                   onPaymentMethodSelect={handlePaymentMethodSelect}
-                  paymentLoading={paymentLoading}
+                  paymentLoading={calculating ? selectedButton : null}
                   redemptionCode={redemptionCode}
                   onRedemptionCodeChange={setRedemptionCode}
                   onRedeem={handleRedeem}
@@ -363,7 +314,6 @@ export function Wallet(props: WalletProps) {
                   onCreemProductSelect={handleCreemProductSelect}
                   enableWaffoTopup={topupInfo?.enable_waffo_topup}
                   waffoPayMethods={topupInfo?.waffo_pay_methods}
-                  waffoMinTopup={topupInfo?.waffo_min_topup}
                   onWaffoMethodSelect={handleWaffoMethodSelect}
                   enableWaffoPancakeTopup={
                     topupInfo?.enable_waffo_pancake_topup
@@ -395,11 +345,13 @@ export function Wallet(props: WalletProps) {
       </SectionPageLayout>
 
       <PaymentConfirmDialog
-        open={confirmDialogOpen}
-        onOpenChange={setConfirmDialogOpen}
+        open={canConfirm}
+        onOpenChange={(open) => {
+          if (!open) invalidateQuote()
+        }}
         onConfirm={handlePaymentConfirm}
-        topupAmount={currentTopupAmount}
-        paymentAmount={paymentAmount}
+        topupAmount={topupAmount}
+        paymentAmount={quote?.total ?? 0}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
         processing={
@@ -410,7 +362,7 @@ export function Wallet(props: WalletProps) {
         }
         discountRate={discountRate}
         promotion={promotion}
-        stripeQuote={stripeQuote}
+        stripeQuote={quote?.stripe}
         stripeGBPEnabled={topupInfo?.stripe_gbp_enabled}
         stripeFeeEnabled={topupInfo?.stripe_fee_enabled}
         stripeFeePercent={topupInfo?.stripe_fee_percent}

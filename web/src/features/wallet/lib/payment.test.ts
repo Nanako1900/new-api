@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
+import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
+
 import { PAYMENT_TYPES } from '../constants'
+import type { TopupInfo } from '../types'
 import {
   dispatchSelectedPayment,
   getDefaultPaymentType,
@@ -27,6 +30,7 @@ import {
   isWaffoPayment,
   isWaffoPancakePayment,
 } from './payment'
+import { getMethodTopup, getMinTopupAmount } from './topup-amount'
 
 describe('payment type classification', () => {
   test('keeps Waffo, Waffo Pancake, and Nanako Pay on their dedicated flows', () => {
@@ -127,4 +131,94 @@ test('starts in CNY recharge mode when GBP Stripe checkout is enabled', () => {
   expect(getDefaultPaymentType({ ...info, stripe_gbp_enabled: false })).toBe(
     'alipay'
   )
+})
+
+describe('integer request amounts across wallet input modes', () => {
+  const info: TopupInfo = {
+    enable_online_topup: false,
+    enable_stripe_topup: true,
+    enable_nanako_pay_topup: true,
+    stripe_gbp_enabled: true,
+    stripe_min_topup: 10,
+    nanako_pay_min_topup: 10,
+    min_topup: 1,
+    amount_options: [],
+    discount: {},
+    pay_methods: [
+      { type: 'stripe', name: 'Stripe' },
+      { type: 'nanako_pay', name: 'Nanako Pay' },
+    ],
+  }
+  const [card, nanako] = info.pay_methods
+  test('uses exact decimal boundaries rather than binary float ceil/floor', () => {
+    const config = {
+      ...info,
+      stripe_usd_exchange_rate: 1.1,
+      stripe_min_topup: 50,
+      nanako_pay_min_topup: 50,
+    }
+    expect(getMinTopupAmount(config, true, DEFAULT_CURRENCY_CONFIG)).toBe(55)
+    expect(
+      getMethodTopup(config, card, 55, true, DEFAULT_CURRENCY_CONFIG)
+    ).toMatchObject({ amount: 55, eligible: true })
+    expect(
+      getMethodTopup(config, nanako, 55, true, DEFAULT_CURRENCY_CONFIG)
+    ).toMatchObject({ amount: 50, eligible: true })
+  })
+  test('checks the rounded yuan actually submitted instead of increasing the payment to the minimum', () => {
+    const config = { ...info, stripe_usd_exchange_rate: 7.21 }
+    expect(
+      getMethodTopup(config, card, 10, false, DEFAULT_CURRENCY_CONFIG)
+    ).toMatchObject({ amount: 72, minInput: 11, eligible: false })
+    expect(
+      getMethodTopup(config, card, 11, false, DEFAULT_CURRENCY_CONFIG)
+    ).toMatchObject({ amount: 79, eligible: true })
+  })
+  test('converts CNY to raw quota and raw quota to yuan rather than treating tokens as USD', () => {
+    const tokens = {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'TOKENS' as const,
+      quotaPerUnit: 500000,
+    }
+    const config = { ...info, stripe_usd_exchange_rate: 7.3 }
+    expect(getMethodTopup(config, nanako, 73, true, tokens)).toMatchObject({
+      amount: 5_000_000,
+      minInput: 73,
+      eligible: true,
+    })
+    expect(
+      getMethodTopup(config, card, 5_000_000, false, tokens)
+    ).toMatchObject({ amount: 73, eligible: true })
+  })
+  test('keeps epay row minima and raw Waffo-family minima without imposing them on native gateways', () => {
+    const tokens = {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'TOKENS' as const,
+      quotaPerUnit: 500000,
+    }
+    const config = {
+      ...info,
+      stripe_gbp_enabled: false,
+      enable_online_topup: true,
+      enable_waffo_topup: true,
+      enable_waffo_pancake_topup: true,
+      waffo_min_topup: 20,
+      waffo_pancake_min_topup: 30,
+      waffo_pay_methods: [{ name: 'Card' }],
+    }
+    expect(
+      getMethodTopup(
+        config,
+        { type: 'alipay', min_topup: 600000 },
+        500000,
+        false,
+        tokens
+      )?.minInput
+    ).toBe(600000)
+    expect(
+      getMethodTopup(config, { type: 'waffo_pancake' }, 30, false, tokens)
+        ?.eligible
+    ).toBe(true)
+    expect(getMinTopupAmount(config, false, tokens)).toBe(20)
+  })
 })

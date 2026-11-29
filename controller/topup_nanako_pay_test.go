@@ -662,3 +662,49 @@ func TestNanakoPayOptionValidationAndSecretStripping(t *testing.T) {
 		assert.False(t, putResp.Success, "expected rejection for %s=%v", tc.key, tc.value)
 	}
 }
+
+// Saving one gateway's option must leave the other value published to the wallet intact.
+func TestWalletTopupGatewayMinimumOptions(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	operator := createQuotaTestOperator(t, db, common.RoleRootUser)
+	previousOptions, stripe, nanako := common.OptionMap, setting.StripeMinTopUp, setting.NanakoPayMinTopUp
+	t.Cleanup(func() {
+		common.OptionMap, setting.StripeMinTopUp, setting.NanakoPayMinTopUp = previousOptions, stripe, nanako
+	})
+	common.OptionMap = map[string]string{}
+	setting.StripeMinTopUp, setting.NanakoPayMinTopUp = 1, 1
+	router := gin.New()
+	router.PUT("/api/option/", func(c *gin.Context) {
+		c.Set("id", operator.Id)
+		c.Set("role", operator.Role)
+		UpdateOption(c)
+	})
+	router.GET("/api/user/topup/info", GetTopUpInfo)
+	for _, tc := range []struct {
+		key                           string
+		value, wantStripe, wantNanako int
+	}{
+		{"StripeMinTopUp", 50, 50, 1},
+		{"NanakoPayMinTopUp", 10, 50, 10},
+		{"StripeMinTopUp", 0, 0, 10},
+	} {
+		body, err := common.Marshal(OptionUpdateRequest{Key: tc.key, Value: tc.value})
+		require.NoError(t, err)
+		saved := httptest.NewRecorder()
+		router.ServeHTTP(saved, httptest.NewRequest(http.MethodPut, "/api/option/", bytes.NewReader(body)))
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(saved.Body.Bytes(), &result))
+		require.True(t, result.Success, "%s: %s", tc.key, saved.Body.String())
+		info := httptest.NewRecorder()
+		router.ServeHTTP(info, httptest.NewRequest(http.MethodGet, "/api/user/topup/info", nil))
+		var response struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(info.Body.Bytes(), &response))
+		assert.Equal(t, float64(tc.wantStripe), response.Data["stripe_min_topup"])
+		assert.Equal(t, float64(tc.wantNanako), response.Data["nanako_pay_min_topup"])
+	}
+}
