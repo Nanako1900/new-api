@@ -40,6 +40,7 @@ import { MeowAnalyticsCard } from './meow-analytics-card'
 import { MeowBalanceCard } from './meow-balance-card'
 import { MeowCacheSubsidyCard } from './meow-cache-subsidy-card'
 import { MeowCheckinCard } from './meow-checkin-card'
+import { MeowCommunitySupportCard } from './meow-community-support-card'
 import { MeowGettingStarted } from './meow-getting-started'
 import { MeowInviteCard } from './meow-invite-card'
 import { MeowOverviewGreeting } from './meow-overview-greeting'
@@ -164,14 +165,17 @@ export function MeowOverview() {
 
           {/* Usage is the primary content; account actions sit alongside it. */}
           <div className='grid grid-cols-1 items-start gap-4 lg:grid-cols-12'>
-            <div className='flex min-w-0 flex-col gap-4 lg:col-span-8'>
+            <div className='contents lg:col-span-4 lg:col-start-9 lg:row-start-1 lg:flex lg:min-w-0 lg:flex-col lg:gap-4'>
+              <MeowCommunitySupportCard />
+              <div className='order-2 flex min-w-0 flex-col gap-4'>
+                {cacheSubsidyEnabled && <MeowCacheSubsidyCard />}
+                {checkinEnabled && <MeowCheckinCard />}
+                <MeowInviteCard />
+              </div>
+            </div>
+            <div className='order-1 flex min-w-0 flex-col gap-4 lg:col-span-8 lg:col-start-1 lg:row-start-1'>
               <MeowUsageTrend />
               <MeowGettingStarted />
-            </div>
-            <div className='flex min-w-0 flex-col gap-4 lg:col-span-4'>
-              {cacheSubsidyEnabled && <MeowCacheSubsidyCard />}
-              {checkinEnabled && <MeowCheckinCard />}
-              <MeowInviteCard />
             </div>
           </div>
 

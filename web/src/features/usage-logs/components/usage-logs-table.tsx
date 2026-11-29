@@ -32,6 +32,7 @@ import {
   getSelfSubscriptionFull,
 } from '@/features/subscriptions/api'
 import { useMediaQuery } from '@/hooks'
+import { useCommunitySupportEnabled } from '@/hooks/use-community-support-enabled'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -49,6 +50,7 @@ import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
+import { UsageLogSupportHint } from './usage-log-support-hint'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
 import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
 
@@ -98,6 +100,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
   const userId = useAuthStore((state) => state.auth.user?.id)
+  const supportEnabled = useCommunitySupportEnabled()
   const { data: showBillingSource = false } = useQuery({
     queryKey: ['usage-log-billing-source', isAdmin, userId],
     enabled: logCategory === 'common' && userId != null,
@@ -160,11 +163,12 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
-  const { data, isLoading, isFetching } = useQuery({
+  const logsQuery = useQuery({
     queryKey: [
       'logs',
       logCategory,
       viewAccess,
+      userId,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -190,13 +194,16 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     placeholderData: (previousData, previousQuery) => {
       if (
         previousQuery?.queryKey[1] === logCategory &&
-        previousQuery.queryKey[2] === viewAccess
+        previousQuery.queryKey[2] === viewAccess &&
+        previousQuery.queryKey[3] === userId
       ) {
         return previousData
       }
       return undefined
     },
   })
+
+  const { data, isLoading, isFetching } = logsQuery
 
   const logs = data?.items || []
   const columns = useColumnsByCategory(
@@ -226,6 +233,26 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const isCommon = logCategory === 'common'
+  const showSupport =
+    supportEnabled &&
+    isCommon &&
+    viewAccess === 'self' &&
+    userId != null &&
+    pagination.pageIndex === 0 &&
+    logsQuery.isSuccess &&
+    !logsQuery.isPlaceholderData
+  let latestFailureAt = 0
+  if (showSupport && !isFetching) {
+    for (const log of logs) {
+      if (
+        'type' in log &&
+        log.type === LOG_TYPE_ENUM.ERROR &&
+        log.user_id === userId
+      ) {
+        latestFailureAt = Math.max(latestFailureAt, log.created_at * 1000)
+      }
+    }
+  }
 
   return (
     <DataTablePage
@@ -252,7 +279,16 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       }
       toolbar={
         isCommon ? (
-          <CommonLogsFilterBar table={table} />
+          <>
+            <CommonLogsFilterBar table={table} />
+            {showSupport && (
+              <UsageLogSupportHint
+                key={userId}
+                userId={userId}
+                latestFailureAt={latestFailureAt}
+              />
+            )}
+          </>
         ) : (
           <TaskLogsFilterBar table={table} logCategory={logCategory} />
         )

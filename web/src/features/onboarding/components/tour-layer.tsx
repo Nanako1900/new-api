@@ -45,6 +45,8 @@ type TourLayerProps = {
    * dropdown opened later from the highlighted form covers the layer.
    */
   inDialog: boolean
+  /** The group QR dialog sits above the application, without advancing the tour. */
+  paused: boolean
   /** A card in the middle of the window, larger than a pointing bubble. */
   card: boolean
   label: string
@@ -139,7 +141,8 @@ export function TourLayer(props: TourLayerProps) {
     <div
       className={cn(
         'pointer-events-none fixed inset-0',
-        props.inDialog ? 'z-50' : 'z-[80]'
+        props.inDialog ? 'z-50' : 'z-[80]',
+        props.paused && 'invisible'
       )}
     >
       {blockers.map(({ id, ...style }) => (
@@ -179,7 +182,7 @@ export function TourLayer(props: TourLayerProps) {
         style={{
           top: position?.top ?? 0,
           left: position?.left ?? 0,
-          visibility: position ? 'visible' : 'hidden',
+          visibility: position && !props.paused ? 'visible' : 'hidden',
         }}
       >
         {props.children}

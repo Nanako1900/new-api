@@ -20,6 +20,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useCommunitySupportEnabled } from '@/hooks/use-community-support-enabled'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 import {
   EMPTY_ONBOARDING_PROGRESS,
@@ -27,6 +28,10 @@ import {
 } from '@/stores/onboarding-store'
 
 import { OnboardingTour } from '../onboarding-tour'
+
+vi.mock('@/hooks/use-community-support-enabled', () => ({
+  useCommunitySupportEnabled: vi.fn(),
+}))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
@@ -53,6 +58,7 @@ function setScreenWidth(width: number) {
 }
 
 beforeEach(() => {
+  vi.mocked(useCommunitySupportEnabled).mockReturnValue(false)
   useAuthStore
     .getState()
     .auth.setUser({ id: 7, username: 'cat', role: 1 } as AuthUser)
@@ -76,6 +82,39 @@ describe('OnboardingTour', () => {
       await screen.findByRole('heading', { name: 'Welcome to MeowAPI' })
     ).toBeVisible()
     expect(useOnboardingStore.getState().progress['7'].seen).toBe(true)
+    expect(
+      screen.queryByRole('button', { name: 'Stuck? Get help in the group' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens group support on demand and returns to the same tour step', async () => {
+    setScreenWidth(1280)
+    vi.mocked(useCommunitySupportEnabled).mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<OnboardingTour />)
+
+    await user.click(await screen.findByRole('button', { name: 'Start' }))
+    const guide = await screen.findByRole('dialog', { name: 'Getting started' })
+    expect(guide).toHaveTextContent('First, install CC Switch')
+    const progress = useOnboardingStore.getState().run
+    const help = within(guide).getByRole('button', {
+      name: 'Stuck? Get help in the group',
+    })
+    expect(
+      screen.queryByRole('img', { name: 'Group invitation QR code' })
+    ).not.toBeInTheDocument()
+
+    await user.click(help)
+    const qr = await screen.findByRole('dialog', { name: 'Community support' })
+    expect(guide).not.toBeVisible()
+    expect(
+      within(qr).getByRole('img', { name: 'Group invitation QR code' })
+    ).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(
+      await screen.findByRole('heading', { name: 'First, install CC Switch' })
+    ).toBeVisible()
+    expect(useOnboardingStore.getState().run).toEqual(progress)
   })
 
   it('does not open by itself on a narrow screen', async () => {

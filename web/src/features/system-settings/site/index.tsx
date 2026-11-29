@@ -39,6 +39,7 @@ const defaultSiteSettings: SiteSettings = {
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
   HomeHeroVisual: '',
+  CommunitySupportQRCode: '',
 }
 
 export function SiteSettings() {

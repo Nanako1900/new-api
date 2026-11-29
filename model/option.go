@@ -290,6 +290,12 @@ func validateOptionValue(key string, value string) error {
 		}
 		return validateUserIDStart(value)
 	}
+	if strings.EqualFold(strings.TrimRight(key, " "), system_setting.CommunityQRCodeOptionKey) {
+		if key != system_setting.CommunityQRCodeOptionKey {
+			return common.NewMessage("Invalid parameters")
+		}
+		return system_setting.ValidateCommunityQRCode(value)
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
@@ -346,7 +352,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == "UserIdStart" {
+	if key == "UserIdStart" || key == system_setting.CommunityQRCodeOptionKey {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
