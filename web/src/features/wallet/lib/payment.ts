@@ -22,7 +22,6 @@ import {
   PAYMENT_TYPES,
   DEFAULT_PRESET_MULTIPLIERS,
   DEFAULT_PAYMENT_TYPE,
-  DEFAULT_MIN_TOPUP,
 } from '../constants'
 import type { PaymentMethod, PresetAmount, TopupInfo } from '../types'
 
@@ -189,40 +188,12 @@ export function getDefaultPaymentType(topupInfo: TopupInfo | null): string {
 }
 
 /**
- * Get minimum topup amount from topup info
- */
-export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
-  if (!topupInfo) {
-    return DEFAULT_MIN_TOPUP
-  }
-
-  if (topupInfo.enable_online_topup) {
-    return topupInfo.min_topup
-  }
-
-  if (topupInfo.enable_stripe_topup) {
-    return topupInfo.stripe_min_topup
-  }
-
-  if (topupInfo.enable_waffo_topup) {
-    return topupInfo.waffo_min_topup || DEFAULT_MIN_TOPUP
-  }
-
-  if (topupInfo.enable_waffo_pancake_topup) {
-    return topupInfo.waffo_pancake_min_topup || DEFAULT_MIN_TOPUP
-  }
-
-  if (topupInfo.enable_nanako_pay_topup) {
-    return topupInfo.nanako_pay_min_topup || DEFAULT_MIN_TOPUP
-  }
-
-  return DEFAULT_MIN_TOPUP
-}
-
-/**
  * Generate preset amounts based on minimum topup
  */
-export function generatePresetAmounts(minAmount: number): PresetAmount[] {
+export function generatePresetAmounts(
+  minAmount: number | undefined
+): PresetAmount[] {
+  if (minAmount === undefined) return []
   return DEFAULT_PRESET_MULTIPLIERS.map((multiplier) => ({
     value: minAmount * multiplier,
   }))

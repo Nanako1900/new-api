@@ -33,6 +33,7 @@ import {
   isApiSuccess,
 } from '../api'
 import {
+  getPaymentErrorTranslation,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -81,26 +82,42 @@ export async function requestPaymentAmount(
 
   const response = await calculator({ amount: topupAmount })
   if (!isApiSuccess(response) || !response.data) {
+    if (isNanakoPayPayment(paymentType)) {
+      throw new Error(
+        getPaymentErrorTranslation(response) ||
+          (typeof response.data === 'string' && response.data) ||
+          (response.message !== 'error' &&
+            response.message !== 'success' &&
+            response.message) ||
+          i18next.t('Payment request failed')
+      )
+    }
     return 0
   }
 
-  return typeof response.data === 'string'
-    ? Number.parseFloat(response.data)
-    : Number.parseFloat(response.data.total)
+  if (isNanakoPayPayment(paymentType) && typeof response.data !== 'string') {
+    return 0
+  }
+  const value =
+    typeof response.data === 'string' ? response.data : response.data.total
+  return Number(value)
+}
+
+interface PaymentQuote {
+  paymentType: string
+  requestAmount: number
+  total: number
+  stripe?: StripeGBPQuote
 }
 
 export function usePayment(stripeGBPEnabled = false) {
-  const [amount, setAmount] = useState<number>(0)
+  const [quote, setQuote] = useState<PaymentQuote | null>(null)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
-  const [stripeQuote, setStripeQuote] = useState<StripeGBPQuote | null>(null)
-  const quoteRef = useRef<StripeGBPQuote | null>(null)
   const requestSequence = useRef({ value: 0 })
   const invalidateQuote = useCallback(() => {
     requestSequence.current.value++
-    quoteRef.current = null
-    setStripeQuote(null)
-    setAmount(0)
+    setQuote(null)
     setCalculating(false)
   }, [])
   useEffect(() => {
@@ -114,62 +131,69 @@ export function usePayment(stripeGBPEnabled = false) {
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string) => {
-      // Stripe Checkout uses its configured product price and currency.
-      if (isStripePayment(paymentType) && !stripeGBPEnabled) {
-        invalidateQuote()
-        return 0
-      }
       const sequence = ++requestSequence.current.value
-      quoteRef.current = null
-      setStripeQuote(null)
-      setAmount(0)
+      const selection = { paymentType, requestAmount: topupAmount }
+      setQuote(null)
+      // Ordinary Stripe Checkout sets its price remotely. No local quote is required.
+      if (isStripePayment(paymentType) && !stripeGBPEnabled) {
+        setCalculating(false)
+        setQuote({ ...selection, total: 0 })
+        return
+      }
+      setCalculating(true)
       try {
-        setCalculating(true)
-        if (isStripePayment(paymentType) && stripeGBPEnabled) {
+        if (isStripePayment(paymentType)) {
           const response = await calculateStripeAmount({
             amount: 0,
             amount_cny: topupAmount,
           })
-          if (sequence !== requestSequence.current.value) return 0
+          if (sequence !== requestSequence.current.value) return
+          const stripe = response.data
           if (
             !isApiSuccess(response) ||
-            !response.data ||
-            typeof response.data === 'string'
+            !stripe ||
+            typeof stripe === 'string'
           ) {
             handleServerError(response, i18next.t('Payment request failed'))
-            return 0
+            return
           }
-          const quote = response.data
+          const total = Number(stripe.total)
           if (
-            quote.currency !== 'GBP' ||
-            quote.amount_cny !== topupAmount ||
-            !quote.quote_id ||
-            !(Number(quote.total) > 0)
+            stripe.currency !== 'GBP' ||
+            stripe.amount_cny !== topupAmount ||
+            typeof stripe.quote_id !== 'string' ||
+            !stripe.quote_id.trim() ||
+            !Number.isFinite(total) ||
+            total <= 0
           ) {
-            return 0
+            handleServerError(null, i18next.t('Payment request failed'))
+            return
           }
-          quoteRef.current = quote
-          setStripeQuote(quote)
-          setAmount(Number(quote.total))
-          return Number(quote.total)
+          setQuote({ ...selection, total, stripe })
+          return
         }
-        const calculatedAmount = await requestPaymentAmount(
-          topupAmount,
-          paymentType
-        )
-        if (sequence !== requestSequence.current.value) return 0
-        setAmount(calculatedAmount)
-        return calculatedAmount
+        const total = await requestPaymentAmount(topupAmount, paymentType)
+        if (sequence !== requestSequence.current.value) return
+        if (
+          isNanakoPayPayment(paymentType) &&
+          (!Number.isFinite(total) || total <= 0)
+        ) {
+          handleServerError(null, i18next.t('Payment request failed'))
+          return
+        }
+        setQuote({ ...selection, total })
       } catch (error) {
-        if (sequence !== requestSequence.current.value) return 0
+        if (sequence !== requestSequence.current.value) return
         handleServerError(error, i18next.t('Payment request failed'))
-        setAmount(0)
-        return 0
+        // Preserve the existing checkout flow for the other gateways.
+        if (!isStripePayment(paymentType) && !isNanakoPayPayment(paymentType)) {
+          setQuote({ ...selection, total: 0 })
+        }
       } finally {
         if (sequence === requestSequence.current.value) setCalculating(false)
       }
     },
-    [stripeGBPEnabled, invalidateQuote]
+    [stripeGBPEnabled]
   )
 
   // Process payment
@@ -180,11 +204,11 @@ export function usePayment(stripeGBPEnabled = false) {
 
         const isStripe = isStripePayment(paymentType)
         const amount = Math.floor(topupAmount)
-        const quote = quoteRef.current
+        const stripe = quote?.stripe
         if (
           isStripe &&
           stripeGBPEnabled &&
-          (!quote || quote.amount_cny !== topupAmount)
+          (!stripe || stripe.amount_cny !== topupAmount)
         ) {
           return false
         }
@@ -197,7 +221,7 @@ export function usePayment(stripeGBPEnabled = false) {
                 ? {
                     amount: 0,
                     amount_cny: topupAmount,
-                    quote_id: quote?.quote_id,
+                    quote_id: stripe?.quote_id,
                   }
                 : {}),
             })
@@ -236,17 +260,15 @@ export function usePayment(stripeGBPEnabled = false) {
         setProcessing(false)
       }
     },
-    [stripeGBPEnabled]
+    [quote, stripeGBPEnabled]
   )
 
   return {
-    amount,
-    stripeQuote,
+    quote,
     invalidateQuote,
     calculating,
     processing,
     calculatePaymentAmount,
     processPayment,
-    setAmount,
   }
 }

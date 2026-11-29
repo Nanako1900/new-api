@@ -35,14 +35,14 @@ describe('payment amount routing', () => {
     await act(async () => {
       await result.current.calculatePaymentAmount(100, 'alipay')
     })
-    expect(result.current.amount).toBe(730)
+    expect(result.current.quote?.total ?? 0).toBe(730)
     post.mockClear()
 
     await act(async () => {
       await result.current.calculatePaymentAmount(100, PAYMENT_TYPES.STRIPE)
     })
     expect(post).not.toHaveBeenCalled()
-    expect(result.current.amount).toBe(0)
+    expect(result.current.quote?.total ?? 0).toBe(0)
     expect(result.current.calculating).toBe(false)
   })
 
@@ -135,8 +135,8 @@ test('quotes explicit CNY units and sends the confirmed GBP quote when paying', 
     },
     { skipBusinessError: true }
   )
-  expect(result.current.amount).toBe(13.07)
-  expect(result.current.stripeQuote?.amount_cny).toBe(100)
+  expect(result.current.quote?.total ?? 0).toBe(13.07)
+  expect(result.current.quote?.stripe?.amount_cny).toBe(100)
   await act(async () => {
     expect(await result.current.processPayment(100, 'stripe')).toBe(true)
   })
@@ -167,7 +167,7 @@ test('ignores a stale GBP quote after the recharge amount changes', async () => 
       })
   )
   const { result } = renderHook(() => usePayment(true))
-  let pending: Promise<number>
+  let pending: Promise<void>
   act(() => {
     pending = result.current.calculatePaymentAmount(100, 'stripe')
   })
@@ -176,7 +176,7 @@ test('ignores a stale GBP quote after the recharge amount changes', async () => 
     resolveQuote({ data: { message: 'success', data: gbpQuote } })
     await pending
   })
-  expect(result.current.stripeQuote).toBeNull()
-  expect(result.current.amount).toBe(0)
+  expect(result.current.quote).toBeNull()
+  expect(result.current.quote?.total ?? 0).toBe(0)
   expect(result.current.calculating).toBe(false)
 })
