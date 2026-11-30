@@ -440,6 +440,56 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		}
 	}
 
+	var cacheSwitchSubsidyAudit *CacheSwitchSubsidyAudit
+	if originUsage != nil &&
+		!common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) &&
+		!summary.FixedPriceBilling &&
+		!relayInfo.PriceData.UsePrice {
+		if plan := evaluateCacheSwitchSubsidy(ctx, relayInfo, billingUsage); plan != nil {
+			subSummary := calculateTextQuotaSummary(ctx, relayInfo, plan.SubsidizedUsage)
+			var subTieredResult *billingexpr.TieredResult
+			subTieredApplied := false
+			if tieredBillingApplied {
+				var tieredUsedVars map[string]bool
+				if snap := relayInfo.TieredBillingSnapshot; snap != nil {
+					tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
+				}
+				subTokens := BuildTieredTokenParams(plan.SubsidizedUsage, subSummary.IsClaudeUsageSemantic, tieredUsedVars)
+				subOk, subQuota, subRes := TryTieredSettle(relayInfo, subTokens)
+				if subOk {
+					subTieredApplied = true
+					subTieredResult = subRes
+					subSummary.Quota = composeTieredTextQuota(relayInfo, subSummary, subQuota, subRes)
+					subSummary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, subRes)
+					if subSummary.FixedPriceBilling {
+						subSummary.AudioInputPrice = 0
+					}
+				}
+			}
+			if !subSummary.FixedPriceBilling && subSummary.Quota >= 0 && subSummary.Quota < summary.Quota {
+				plan.Audit.OriginalQuota = summary.Quota
+				plan.Audit.BilledQuota = subSummary.Quota
+				plan.Audit.SubsidyQuota = summary.Quota - subSummary.Quota
+				cacheSwitchSubsidyAudit = plan.Audit
+				summary = subSummary
+				billingUsage = plan.SubsidizedUsage
+				if subTieredApplied {
+					tieredResult = subTieredResult
+				}
+				logger.LogInfo(ctx, common.LogText(
+					"cache switch subsidy applied: user=%d channel=%d trigger=%s subsidized_tokens=%d original_quota=%d billed_quota=%d subsidy_quota=%d",
+					relayInfo.UserId,
+					relayInfo.ChannelId,
+					cacheSwitchSubsidyAudit.Trigger,
+					cacheSwitchSubsidyAudit.SubsidizedTokens,
+					cacheSwitchSubsidyAudit.OriginalQuota,
+					cacheSwitchSubsidyAudit.BilledQuota,
+					cacheSwitchSubsidyAudit.SubsidyQuota,
+				))
+			}
+		}
+	}
+
 	for _, item := range summary.ToolSurchargeItems {
 		q := decimal.NewFromFloat(item.Price).
 			Mul(decimal.NewFromInt(int64(item.Count))).
@@ -495,6 +545,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	appendUsageBillingPathForLog(other, common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens), originUsage)
 	if adminRejectReason != "" {
 		other.SetAdmin("reject_reason", adminRejectReason)
+	}
+	if cacheSwitchSubsidyAudit != nil {
+		other.SetAdmin("cache_switch_subsidy", cacheSwitchSubsidyAudit)
 	}
 	if summary.ImageTokens != 0 {
 		other.SetPublic("image", true)

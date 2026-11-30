@@ -56,6 +56,14 @@ type ResponsesUsageInfo struct {
 	BuiltInTools map[string]*BuildInToolInfo
 }
 
+// UpstreamAccountMeta holds sanitized per-attempt upstream account routing
+// headers returned by proxies such as CPA.
+type UpstreamAccountMeta struct {
+	AccountID    string
+	Switched     bool
+	SwitchReason string
+}
+
 type ChannelMeta struct {
 	ChannelType          int
 	ChannelId            int
@@ -230,6 +238,9 @@ type RelayInfo struct {
 	// the request boundary, independently of billing success or failure.
 	PerformanceOutputTokens      int64
 	PerformanceBusinessRejection bool
+	// UpstreamAccount holds sanitized per-attempt upstream account headers from
+	// proxies such as CPA. Reset on InitChannelMeta before each attempt.
+	UpstreamAccount *UpstreamAccountMeta
 
 	// convOptions caches the converter settings snapshot (see ConvOptions).
 	convOptions *convmeta.Options
@@ -288,6 +299,8 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	info.SendResponseCount = 0
 	info.ClaudeToChatStreamState = nil
 	info.ChatToGeminiStreamState = nil
+	info.UpstreamAccount = nil
+	common.SetContextKey(c, constant.ContextKeyStripUpstreamResponseHeaders, []string(nil))
 	info.RequestPluginHeaders = nil
 	info.RequestPluginRecord = info.RequestPluginRecord[:min(info.requestPluginIngressRecord, len(info.RequestPluginRecord))]
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)

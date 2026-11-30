@@ -238,6 +238,29 @@ export interface LogOtherData {
     // Reject / intercept reason (admin only)
     reject_reason?: string
     task_plugin?: TaskPluginInfo
+    // Upstream account-switch cache-rebuild subsidy audit (admin only)
+    cache_switch_subsidy?: {
+      applied: boolean
+      trigger: string
+      prev_account_fp?: string
+      curr_account_fp?: string
+      switch_reason?: string
+      session_key_source?: string
+      session_key_fp?: string
+      prev_cached_tokens: number
+      raw_cache_read_tokens: number
+      raw_cache_creation_tokens: number
+      raw_cache_creation_5m_tokens?: number
+      raw_cache_creation_1h_tokens?: number
+      subsidized_tokens: number
+      subsidized_cc_5m_tokens?: number
+      subsidized_cc_1h_tokens?: number
+      original_quota: number
+      billed_quota: number
+      subsidy_quota: number
+      elapsed_seconds: number
+      ttl_window_seconds: number
+    }
   }
   root_info?: {
     task_plugin?: TaskPluginRuntimeInfo

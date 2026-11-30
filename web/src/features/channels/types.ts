@@ -156,6 +156,21 @@ export interface ChannelOtherSettings {
   advanced_custom?: AdvancedCustomConfig
   /** The values of the bound plugin's channel settings (type 61). */
   plugin_config?: Record<string, unknown>
+  /** Upstream account-switch cache-rebuild subsidy configuration. */
+  cache_switch_subsidy?: CacheSwitchSubsidyConfig
+}
+
+export interface CacheSwitchSubsidyConfig {
+  enabled?: boolean
+  account_id_header?: string
+  switch_flag_header?: string
+  switch_reason_header?: string
+  require_switch_flag?: boolean
+  include_channel_or_key_switch?: boolean
+  ttl_5m_seconds?: number
+  ttl_1h_seconds?: number
+  min_subsidize_tokens?: number
+  verify_prefix_hash?: boolean
 }
 
 export interface AdvancedCustomConfig {

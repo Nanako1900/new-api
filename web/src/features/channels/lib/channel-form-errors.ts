@@ -61,6 +61,16 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
+  'cache_switch_subsidy_enabled',
+  'cache_switch_account_id_header',
+  'cache_switch_flag_header',
+  'cache_switch_reason_header',
+  'cache_switch_require_flag',
+  'cache_switch_include_channel_or_key',
+  'cache_switch_ttl_5m_seconds',
+  'cache_switch_ttl_1h_seconds',
+  'cache_switch_min_tokens',
+  'cache_switch_verify_prefix_hash',
 ])
 
 export function isAdvancedSettingsField(

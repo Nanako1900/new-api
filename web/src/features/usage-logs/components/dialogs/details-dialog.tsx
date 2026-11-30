@@ -157,6 +157,19 @@ function isUsageBillingPathLocal(
   return adminInfo?.local_count_tokens === true
 }
 
+function cacheSwitchTriggerLabel(trigger: string, t: TFunction): string {
+  switch (trigger) {
+    case 'upstream_account_changed':
+      return t('Upstream account switched')
+    case 'channel_changed':
+      return t('Channel switched')
+    case 'multi_key_changed':
+      return t('Multi-key switched')
+    default:
+      return trigger
+  }
+}
+
 function quotaSaturationKindLabel(
   kind: 'overflow' | 'underflow' | 'nan',
   t: (key: string) => string
@@ -872,6 +885,64 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <PolicyDecisionRecord events={adminInfo.request_policy} />
           </DetailSection>
         ) : null}
+        {props.isAdmin && other?.admin_info?.cache_switch_subsidy?.applied && (
+          <DetailSection
+            icon={<ShieldCheck className='size-3.5' aria-hidden='true' />}
+            label={t('Cache switch subsidy')}
+          >
+            <DetailRow
+              label={t('Trigger')}
+              value={cacheSwitchTriggerLabel(
+                other.admin_info.cache_switch_subsidy.trigger,
+                t
+              )}
+            />
+            {other.admin_info.cache_switch_subsidy.switch_reason && (
+              <DetailRow
+                label={t('Switch reason')}
+                value={other.admin_info.cache_switch_subsidy.switch_reason}
+                mono
+              />
+            )}
+            {other.admin_info.cache_switch_subsidy.prev_account_fp &&
+              other.admin_info.cache_switch_subsidy.curr_account_fp && (
+                <DetailRow
+                  label={t('Account transition')}
+                  value={`${other.admin_info.cache_switch_subsidy.prev_account_fp} → ${other.admin_info.cache_switch_subsidy.curr_account_fp}`}
+                  mono
+                />
+              )}
+            <DetailRow
+              label={t('Subsidized tokens')}
+              value={formatTokens(
+                other.admin_info.cache_switch_subsidy.subsidized_tokens
+              )}
+              mono
+            />
+            <DetailRow
+              label={t('Raw upstream cache write')}
+              value={formatTokens(
+                other.admin_info.cache_switch_subsidy.raw_cache_creation_tokens
+              )}
+              mono
+            />
+            <DetailRow
+              label={t('Original cost')}
+              value={formatLogQuota(
+                other.admin_info.cache_switch_subsidy.original_quota
+              )}
+              mono
+            />
+            <DetailRow
+              label={t('Platform subsidy')}
+              value={formatLogQuota(
+                other.admin_info.cache_switch_subsidy.subsidy_quota
+              )}
+              mono
+            />
+          </DetailSection>
+        )}
+
         {props.isAdmin && other?.admin_info?.quota_saturation && (
           <DetailSection
             icon={<AlertTriangle className='size-3.5' aria-hidden='true' />}

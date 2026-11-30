@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
 )
@@ -38,10 +40,29 @@ func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
 		}
 		return false
 	}
+	if strings.EqualFold(k, dto.DefaultCacheSwitchAccountIdHeader) ||
+		strings.EqualFold(k, dto.DefaultCacheSwitchFlagHeader) ||
+		strings.EqualFold(k, dto.DefaultCacheSwitchReasonHeader) {
+		return false
+	}
+	if c != nil {
+		if stripHeaders, ok := common.GetContextKeyType[[]string](c, constant.ContextKeyStripUpstreamResponseHeaders); ok {
+			for _, name := range stripHeaders {
+				if name != "" && strings.EqualFold(k, name) {
+					return false
+				}
+			}
+		}
+	}
 	return true
 }
 
 func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
+	if value, ok := c.Get("semantic_output_sample"); ok {
+		if observer, ok := value.(interface{ ObserveJSON([]byte, bool) }); ok {
+			observer.ObserveJSON(data, false)
+		}
+	}
 	if c.Writer == nil {
 		return
 	}

@@ -148,6 +148,186 @@ type ChannelOtherSettings struct {
 	// PluginConfig is the config a type-61 channel gives its plugin, checked
 	// against the plugin's meta.channelConfig when the channel is saved.
 	PluginConfig json.RawMessage `json:"plugin_config,omitempty"`
+	// CacheSwitchSubsidy configures upstream account-switch cache-rebuild subsidy
+	// (e.g. CPA multi-account pools passing account identity via response headers).
+	CacheSwitchSubsidy *CacheSwitchSubsidyConfig `json:"cache_switch_subsidy,omitempty"`
+}
+
+const (
+	DefaultCacheSwitchAccountIdHeader    = "X-CPA-Account-Id"
+	DefaultCacheSwitchFlagHeader         = "X-CPA-Account-Switched"
+	DefaultCacheSwitchReasonHeader       = "X-CPA-Switch-Reason"
+	DefaultCacheSwitchTTL5mSeconds       = 280
+	DefaultCacheSwitchTTL1hSeconds       = 3540
+	DefaultCacheSwitchMinSubsidizeTokens = 1024
+	MaxCacheSwitchTTL5mSeconds           = 300
+	MaxCacheSwitchTTL1hSeconds           = 3600
+	MaxCacheSwitchHeaderNameLen          = 64
+	MaxCacheSwitchHeaderValueLen         = 128
+)
+
+// CacheSwitchSubsidyConfig controls channel-level cache-rebuild cost absorption
+// when an upstream proxy (such as CPA) switches accounts mid-session.
+type CacheSwitchSubsidyConfig struct {
+	Enabled                   bool   `json:"enabled,omitempty"`
+	AccountIdHeader           string `json:"account_id_header,omitempty"`
+	SwitchFlagHeader          string `json:"switch_flag_header,omitempty"`
+	SwitchReasonHeader        string `json:"switch_reason_header,omitempty"`
+	RequireSwitchFlag         bool   `json:"require_switch_flag,omitempty"`
+	IncludeChannelOrKeySwitch *bool  `json:"include_channel_or_key_switch,omitempty"`
+	TTL5mSeconds              int    `json:"ttl_5m_seconds,omitempty"`
+	TTL1hSeconds              int    `json:"ttl_1h_seconds,omitempty"`
+	MinSubsidizeTokens        int    `json:"min_subsidize_tokens,omitempty"`
+	VerifyPrefixHash          *bool  `json:"verify_prefix_hash,omitempty"`
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveAccountIdHeader() string {
+	if c != nil {
+		if h := strings.TrimSpace(c.AccountIdHeader); h != "" {
+			return h
+		}
+	}
+	return DefaultCacheSwitchAccountIdHeader
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveSwitchFlagHeader() string {
+	if c != nil {
+		if h := strings.TrimSpace(c.SwitchFlagHeader); h != "" {
+			return h
+		}
+	}
+	return DefaultCacheSwitchFlagHeader
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveSwitchReasonHeader() string {
+	if c != nil {
+		if h := strings.TrimSpace(c.SwitchReasonHeader); h != "" {
+			return h
+		}
+	}
+	return DefaultCacheSwitchReasonHeader
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveIncludeChannelOrKeySwitch() bool {
+	if c == nil || c.IncludeChannelOrKeySwitch == nil {
+		return true
+	}
+	return *c.IncludeChannelOrKeySwitch
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveVerifyPrefixHash() bool {
+	if c == nil || c.VerifyPrefixHash == nil {
+		return true
+	}
+	return *c.VerifyPrefixHash
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveTTL5mSeconds() int {
+	if c == nil || c.TTL5mSeconds <= 0 {
+		return DefaultCacheSwitchTTL5mSeconds
+	}
+	return c.TTL5mSeconds
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveTTL1hSeconds() int {
+	if c == nil || c.TTL1hSeconds <= 0 {
+		return DefaultCacheSwitchTTL1hSeconds
+	}
+	return c.TTL1hSeconds
+}
+
+func (c *CacheSwitchSubsidyConfig) EffectiveMinSubsidizeTokens() int {
+	if c == nil || c.MinSubsidizeTokens <= 0 {
+		return DefaultCacheSwitchMinSubsidizeTokens
+	}
+	return c.MinSubsidizeTokens
+}
+
+// StripHeaderNames returns the unique header names that must never be forwarded
+// from upstream responses to end clients.
+func (c *CacheSwitchSubsidyConfig) StripHeaderNames() []string {
+	candidates := []string{
+		DefaultCacheSwitchAccountIdHeader,
+		DefaultCacheSwitchFlagHeader,
+		DefaultCacheSwitchReasonHeader,
+	}
+	if c != nil {
+		candidates = append(candidates,
+			c.EffectiveAccountIdHeader(),
+			c.EffectiveSwitchFlagHeader(),
+			c.EffectiveSwitchReasonHeader(),
+		)
+	}
+	out := make([]string, 0, len(candidates))
+	for _, h := range candidates {
+		if h == "" {
+			continue
+		}
+		if !slices.ContainsFunc(out, func(existing string) bool {
+			return strings.EqualFold(existing, h)
+		}) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (c *CacheSwitchSubsidyConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	for field, raw := range map[string]string{
+		"account_id_header":    c.AccountIdHeader,
+		"switch_flag_header":   c.SwitchFlagHeader,
+		"switch_reason_header": c.SwitchReasonHeader,
+	} {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if err := validateCacheSwitchHeaderName(field, name); err != nil {
+			return err
+		}
+	}
+	if c.TTL5mSeconds < 0 || c.TTL5mSeconds > MaxCacheSwitchTTL5mSeconds {
+		return fmt.Errorf("cache_switch_subsidy.ttl_5m_seconds must be between 0 and %d", MaxCacheSwitchTTL5mSeconds)
+	}
+	if c.TTL1hSeconds < 0 || c.TTL1hSeconds > MaxCacheSwitchTTL1hSeconds {
+		return fmt.Errorf("cache_switch_subsidy.ttl_1h_seconds must be between 0 and %d", MaxCacheSwitchTTL1hSeconds)
+	}
+	if c.MinSubsidizeTokens < 0 {
+		return fmt.Errorf("cache_switch_subsidy.min_subsidize_tokens must be non-negative")
+	}
+	return nil
+}
+
+func validateCacheSwitchHeaderName(field, name string) error {
+	if len(name) > MaxCacheSwitchHeaderNameLen {
+		return fmt.Errorf("cache_switch_subsidy.%s exceeds %d characters", field, MaxCacheSwitchHeaderNameLen)
+	}
+	for i := range len(name) {
+		ch := name[i]
+		isToken := (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') ||
+			ch == '-' || ch == '_' || ch == '.'
+		if !isToken {
+			return fmt.Errorf("cache_switch_subsidy.%s contains invalid header character: %s", field, name)
+		}
+	}
+	switch strings.ToLower(name) {
+	case "content-type", "content-length", "authorization", "set-cookie",
+		"transfer-encoding", "connection", "cache-control", "location", "host":
+		return fmt.Errorf("cache_switch_subsidy.%s cannot use standard header %s", field, name)
+	}
+	return nil
+}
+
+func (s *ChannelOtherSettings) ValidateCacheSwitchSubsidy() error {
+	if s == nil {
+		return nil
+	}
+	return s.CacheSwitchSubsidy.Validate()
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {
