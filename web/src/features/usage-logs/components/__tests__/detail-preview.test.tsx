@@ -361,6 +361,47 @@ test.each([true, false])(
 )
 
 test.each([true, false])(
+  'cache switch subsidy details are visible only to admins (%s)',
+  async (isAdmin) => {
+    const preview = renderPreview(
+      {
+        model_price: 0.25,
+        admin_info: {
+          cache_switch_subsidy: {
+            applied: true,
+            trigger: 'upstream_account_changed',
+            prev_account_fp: 'aaaa1111',
+            curr_account_fp: 'bbbb2222',
+            switch_reason: 'rate_limit',
+            prev_cached_tokens: 100000,
+            raw_cache_read_tokens: 0,
+            raw_cache_creation_tokens: 102000,
+            subsidized_tokens: 100000,
+            original_quota: 199500,
+            billed_quota: 27000,
+            subsidy_quota: 172500,
+            elapsed_seconds: 40,
+            ttl_window_seconds: 280,
+          },
+        },
+      },
+      isAdmin
+    )
+    fireEvent.click(preview)
+    const dialog = within(await screen.findByRole('dialog'))
+    if (isAdmin) {
+      expect(dialog.getByText('Cache switch subsidy')).toBeVisible()
+      expect(dialog.getByText('Upstream account switched')).toBeVisible()
+      expect(dialog.getByText('aaaa1111 → bbbb2222')).toBeVisible()
+      expect(dialog.getByText('rate_limit')).toBeVisible()
+    } else {
+      expect(dialog.queryByText('Cache switch subsidy')).not.toBeInTheDocument()
+      expect(dialog.queryByText('aaaa1111 → bbbb2222')).not.toBeInTheDocument()
+    }
+  }
+)
+
+test.each([true, false])(
   'plugin information in the opened dialog respects admin=%s',
   async (isAdmin) => {
     const preview = renderPreview(

@@ -4,9 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -216,4 +220,72 @@ func TestToWebSocketURL(t *testing.T) {
 	} {
 		assert.Equal(t, want, toWebSocketURL(input), input)
 	}
+}
+
+func TestCaptureUpstreamAccountHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfg := &dto.CacheSwitchSubsidyConfig{
+		Enabled:         true,
+		AccountIdHeader: "X-Custom-Account-Id",
+	}
+
+	newInfo := func() *relaycommon.RelayInfo {
+		return &relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelId: 7,
+				ChannelOtherSettings: dto.ChannelOtherSettings{
+					CacheSwitchSubsidy: cfg,
+				},
+			},
+		}
+	}
+
+	t.Run("captures_valid_2xx_headers_and_registers_strip_list", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		info := newInfo()
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header: http.Header{
+				"X-Custom-Account-Id":    {"acc_8f3a21c9"},
+				"X-Cpa-Account-Switched": {"1"},
+				"X-Cpa-Switch-Reason":    {"rate_limit"},
+			},
+		}
+
+		captureUpstreamAccountHeaders(c, resp, info)
+		require.NotNil(t, info.UpstreamAccount)
+		assert.Equal(t, "acc_8f3a21c9", info.UpstreamAccount.AccountID)
+		assert.True(t, info.UpstreamAccount.Switched)
+		assert.Equal(t, "rate_limit", info.UpstreamAccount.SwitchReason)
+
+		stripHeaders, ok := common.GetContextKeyType[[]string](c, constant.ContextKeyStripUpstreamResponseHeaders)
+		require.True(t, ok)
+		assert.Contains(t, stripHeaders, "X-Custom-Account-Id")
+		assert.Contains(t, stripHeaders, dto.DefaultCacheSwitchAccountIdHeader)
+
+		// InitChannelMeta resets per-attempt upstream account state before retries.
+		info.InitChannelMeta(c)
+		assert.Nil(t, info.UpstreamAccount)
+	})
+
+	t.Run("skips_non_2xx_and_rejects_malformed_account_id", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		info := newInfo()
+		captureUpstreamAccountHeaders(c, &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"X-Custom-Account-Id": {"acc_1"}},
+		}, info)
+		assert.Nil(t, info.UpstreamAccount)
+
+		captureUpstreamAccountHeaders(c, &http.Response{
+			StatusCode: http.StatusOK,
+			Header: http.Header{
+				"X-Custom-Account-Id": {strings.Repeat("a", dto.MaxCacheSwitchHeaderValueLen+1)},
+			},
+		}, info)
+		assert.Nil(t, info.UpstreamAccount)
+	})
 }

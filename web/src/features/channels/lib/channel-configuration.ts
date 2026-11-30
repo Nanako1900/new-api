@@ -97,6 +97,16 @@ const CONFIGURATION_BLOCKS = {
       'http2_connection_shards',
       'tls_insecure_skip_verify',
       'disable_task_polling_sleep',
+      'cache_switch_subsidy_enabled',
+      'cache_switch_account_id_header',
+      'cache_switch_flag_header',
+      'cache_switch_reason_header',
+      'cache_switch_require_flag',
+      'cache_switch_include_channel_or_key',
+      'cache_switch_ttl_5m_seconds',
+      'cache_switch_ttl_1h_seconds',
+      'cache_switch_min_tokens',
+      'cache_switch_verify_prefix_hash',
     ],
   },
   upstreamModelDetection: {
@@ -202,7 +212,8 @@ export function getChannelConfigurationState(
       (values.http_protocol && values.http_protocol !== 'auto') ||
       (values.http2_connection_shards ?? 1) > 1 ||
       values.tls_insecure_skip_verify ||
-      values.disable_task_polling_sleep
+      values.disable_task_polling_sleep ||
+      values.cache_switch_subsidy_enabled
     ),
     upstreamModelDetection:
       (MODEL_FETCHABLE_TYPES.has(values.type) ||

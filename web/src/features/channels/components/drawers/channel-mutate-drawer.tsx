@@ -210,6 +210,7 @@ import {
   nextTaskPluginBaseUrl,
 } from '../../lib/task-plugin-base-url'
 import type { Channel } from '../../types'
+import { ChannelCacheSwitchSubsidySetting } from '../channel-cache-switch-subsidy-setting'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelQuickOptions } from '../channel-quick-options'
 import { ChannelTypeLogo } from '../channel-type-badge'
@@ -357,6 +358,16 @@ const SENSITIVE_FORM_FIELDS = [
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
+  'cache_switch_subsidy_enabled',
+  'cache_switch_account_id_header',
+  'cache_switch_flag_header',
+  'cache_switch_reason_header',
+  'cache_switch_require_flag',
+  'cache_switch_include_channel_or_key',
+  'cache_switch_ttl_5m_seconds',
+  'cache_switch_ttl_1h_seconds',
+  'cache_switch_min_tokens',
+  'cache_switch_verify_prefix_hash',
   'plugin_config',
   'plugin_config_draft',
 ] satisfies (keyof ChannelFormValues)[]
@@ -5069,6 +5080,9 @@ export function ChannelMutateDrawer({
                 disabled={sensitiveLocked}
                 className='space-y-4 disabled:opacity-60'
               >
+                <ChannelCacheSwitchSubsidySetting
+                  disabled={sensitiveLocked || isSubmitting}
+                />
                 {taskPollingFields}
                 {proxyFields}
                 {httpProtocolFields}

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -601,12 +602,70 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
+	captureUpstreamAccountHeaders(c, resp, info)
 
 	// The transport closes req.Body once it has written it. Closing it here
 	// would abort a body still being written after an early response and
 	// make the transport drop the connection that carries the response.
 	_ = c.Request.Body.Close()
 	return resp, nil
+}
+
+func captureUpstreamAccountHeaders(c *gin.Context, resp *http.Response, info *common.RelayInfo) {
+	if resp == nil || info == nil || info.ChannelMeta == nil {
+		return
+	}
+	cfg := info.ChannelOtherSettings.CacheSwitchSubsidy
+	if cfg == nil || !cfg.Enabled {
+		return
+	}
+	if c != nil {
+		common2.SetContextKey(c, appconstant.ContextKeyStripUpstreamResponseHeaders, cfg.StripHeaderNames())
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return
+	}
+
+	rawAccountID := strings.TrimSpace(resp.Header.Get(cfg.EffectiveAccountIdHeader()))
+	accountID, ok := sanitizeUpstreamHeaderValue(rawAccountID, dto.MaxCacheSwitchHeaderValueLen)
+	if rawAccountID != "" && !ok && c != nil {
+		logger.LogWarn(c, common2.LogText("ignored invalid upstream account header %s on channel %d", cfg.EffectiveAccountIdHeader(), info.ChannelId))
+	}
+
+	switchFlagRaw := strings.TrimSpace(resp.Header.Get(cfg.EffectiveSwitchFlagHeader()))
+	switched := switchFlagRaw == "1" || strings.EqualFold(switchFlagRaw, "true")
+
+	rawReason := strings.TrimSpace(resp.Header.Get(cfg.EffectiveSwitchReasonHeader()))
+	switchReason, _ := sanitizeUpstreamHeaderValue(rawReason, 64)
+
+	if accountID == "" && !switched && switchReason == "" {
+		return
+	}
+	info.UpstreamAccount = &common.UpstreamAccountMeta{
+		AccountID:    accountID,
+		Switched:     switched,
+		SwitchReason: switchReason,
+	}
+}
+
+func sanitizeUpstreamHeaderValue(raw string, maxLen int) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if len(raw) > maxLen {
+		return "", false
+	}
+	for i := range len(raw) {
+		ch := raw[i]
+		valid := (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') ||
+			ch == '.' || ch == '_' || ch == ':' || ch == '-' || ch == '/' || ch == '+'
+		if !valid {
+			return "", false
+		}
+	}
+	return raw, true
 }
 
 func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {

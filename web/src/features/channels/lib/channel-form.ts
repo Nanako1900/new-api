@@ -301,6 +301,17 @@ export const channelFormSchema = z
     upstream_model_update_check_enabled: z.boolean().optional(),
     upstream_model_update_auto_sync_enabled: z.boolean().optional(),
     upstream_model_update_ignored_models: z.string().optional(),
+    // Cache switch subsidy settings (stored in settings JSON)
+    cache_switch_subsidy_enabled: z.boolean().optional(),
+    cache_switch_account_id_header: z.string().optional(),
+    cache_switch_flag_header: z.string().optional(),
+    cache_switch_reason_header: z.string().optional(),
+    cache_switch_require_flag: z.boolean().optional(),
+    cache_switch_include_channel_or_key: z.boolean().optional(),
+    cache_switch_ttl_5m_seconds: z.number().int().min(0).max(300).optional(),
+    cache_switch_ttl_1h_seconds: z.number().int().min(0).max(3600).optional(),
+    cache_switch_min_tokens: z.number().int().min(0).optional(),
+    cache_switch_verify_prefix_hash: z.boolean().optional(),
     // The bound plugin's channel settings (type 61, stored in settings JSON)
     plugin_config: z.record(z.string(), z.unknown()).optional(),
     // Their values as typed, null until edited (not sent to backend)
@@ -335,6 +346,42 @@ export const channelFormSchema = z
             'User-Agent rule values must contain 1 to 1024 bytes without control characters'
           )
           break
+        }
+      }
+    }
+
+    if (data.cache_switch_subsidy_enabled) {
+      const forbiddenHeaders = new Set([
+        'content-type',
+        'content-length',
+        'authorization',
+        'set-cookie',
+        'transfer-encoding',
+        'connection',
+        'cache-control',
+        'location',
+        'host',
+      ])
+      const headerFields = [
+        'cache_switch_account_id_header',
+        'cache_switch_flag_header',
+        'cache_switch_reason_header',
+      ] as const
+      for (const fieldName of headerFields) {
+        const raw = data[fieldName]?.trim() ?? ''
+        if (!raw) continue
+        if (raw.length > 64 || !/^[A-Za-z0-9._-]+$/.test(raw)) {
+          addRequiredIssue(
+            ctx,
+            fieldName,
+            'Header name must contain 1 to 64 letters, digits, hyphens, underscores, or dots'
+          )
+        } else if (forbiddenHeaders.has(raw.toLowerCase())) {
+          addRequiredIssue(
+            ctx,
+            fieldName,
+            'Standard HTTP headers cannot be used for upstream account detection'
+          )
         }
       }
     }
@@ -535,6 +582,16 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
+  cache_switch_subsidy_enabled: false,
+  cache_switch_account_id_header: '',
+  cache_switch_flag_header: '',
+  cache_switch_reason_header: '',
+  cache_switch_require_flag: false,
+  cache_switch_include_channel_or_key: true,
+  cache_switch_ttl_5m_seconds: 280,
+  cache_switch_ttl_1h_seconds: 3540,
+  cache_switch_min_tokens: 1024,
+  cache_switch_verify_prefix_hash: true,
   advanced_custom: '',
   plugin_config: {},
   plugin_config_draft: null,
@@ -648,6 +705,16 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateCheckEnabled = false
   let upstreamModelUpdateAutoSyncEnabled = false
   let upstreamModelUpdateIgnoredModels = ''
+  let cacheSwitchSubsidyEnabled = false
+  let cacheSwitchAccountIdHeader = ''
+  let cacheSwitchFlagHeader = ''
+  let cacheSwitchReasonHeader = ''
+  let cacheSwitchRequireFlag = false
+  let cacheSwitchIncludeChannelOrKey = true
+  let cacheSwitchTtl5mSeconds = 280
+  let cacheSwitchTtl1hSeconds = 3540
+  let cacheSwitchMinTokens = 1024
+  let cacheSwitchVerifyPrefixHash = true
   let advancedCustom = ''
   let pluginConfig: Record<string, unknown> = {}
 
@@ -685,6 +752,42 @@ export function transformChannelToFormDefaults(
       }
       if (isJsonObjectValue(parsed.plugin_config)) {
         pluginConfig = parsed.plugin_config
+      }
+      if (isJsonObjectValue(parsed.cache_switch_subsidy)) {
+        const sub = parsed.cache_switch_subsidy
+        cacheSwitchSubsidyEnabled = sub.enabled === true
+        cacheSwitchAccountIdHeader =
+          typeof sub.account_id_header === 'string' ? sub.account_id_header : ''
+        cacheSwitchFlagHeader =
+          typeof sub.switch_flag_header === 'string'
+            ? sub.switch_flag_header
+            : ''
+        cacheSwitchReasonHeader =
+          typeof sub.switch_reason_header === 'string'
+            ? sub.switch_reason_header
+            : ''
+        cacheSwitchRequireFlag = sub.require_switch_flag === true
+        cacheSwitchIncludeChannelOrKey =
+          typeof sub.include_channel_or_key_switch === 'boolean'
+            ? sub.include_channel_or_key_switch
+            : true
+        cacheSwitchTtl5mSeconds =
+          typeof sub.ttl_5m_seconds === 'number' && sub.ttl_5m_seconds > 0
+            ? sub.ttl_5m_seconds
+            : 280
+        cacheSwitchTtl1hSeconds =
+          typeof sub.ttl_1h_seconds === 'number' && sub.ttl_1h_seconds > 0
+            ? sub.ttl_1h_seconds
+            : 3540
+        cacheSwitchMinTokens =
+          typeof sub.min_subsidize_tokens === 'number' &&
+          sub.min_subsidize_tokens > 0
+            ? sub.min_subsidize_tokens
+            : 1024
+        cacheSwitchVerifyPrefixHash =
+          typeof sub.verify_prefix_hash === 'boolean'
+            ? sub.verify_prefix_hash
+            : true
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -740,6 +843,16 @@ export function transformChannelToFormDefaults(
     upstream_model_update_check_enabled: upstreamModelUpdateCheckEnabled,
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
     upstream_model_update_ignored_models: upstreamModelUpdateIgnoredModels,
+    cache_switch_subsidy_enabled: cacheSwitchSubsidyEnabled,
+    cache_switch_account_id_header: cacheSwitchAccountIdHeader,
+    cache_switch_flag_header: cacheSwitchFlagHeader,
+    cache_switch_reason_header: cacheSwitchReasonHeader,
+    cache_switch_require_flag: cacheSwitchRequireFlag,
+    cache_switch_include_channel_or_key: cacheSwitchIncludeChannelOrKey,
+    cache_switch_ttl_5m_seconds: cacheSwitchTtl5mSeconds,
+    cache_switch_ttl_1h_seconds: cacheSwitchTtl1hSeconds,
+    cache_switch_min_tokens: cacheSwitchMinTokens,
+    cache_switch_verify_prefix_hash: cacheSwitchVerifyPrefixHash,
     advanced_custom: advancedCustom,
     plugin_config: pluginConfig,
     plugin_config_draft: null,
@@ -989,6 +1102,43 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.plugin_config = formData.plugin_config
   } else {
     delete settingsObj.plugin_config
+  }
+
+  if (formData.cache_switch_subsidy_enabled === true) {
+    const subsidyCfg: Record<string, unknown> = {
+      enabled: true,
+      require_switch_flag: formData.cache_switch_require_flag === true,
+      include_channel_or_key_switch:
+        formData.cache_switch_include_channel_or_key !== false,
+      verify_prefix_hash: formData.cache_switch_verify_prefix_hash !== false,
+    }
+    const accountIdHeader = formData.cache_switch_account_id_header?.trim()
+    if (accountIdHeader) subsidyCfg.account_id_header = accountIdHeader
+    const switchFlagHeader = formData.cache_switch_flag_header?.trim()
+    if (switchFlagHeader) subsidyCfg.switch_flag_header = switchFlagHeader
+    const switchReasonHeader = formData.cache_switch_reason_header?.trim()
+    if (switchReasonHeader) subsidyCfg.switch_reason_header = switchReasonHeader
+    if (
+      typeof formData.cache_switch_ttl_5m_seconds === 'number' &&
+      formData.cache_switch_ttl_5m_seconds > 0
+    ) {
+      subsidyCfg.ttl_5m_seconds = formData.cache_switch_ttl_5m_seconds
+    }
+    if (
+      typeof formData.cache_switch_ttl_1h_seconds === 'number' &&
+      formData.cache_switch_ttl_1h_seconds > 0
+    ) {
+      subsidyCfg.ttl_1h_seconds = formData.cache_switch_ttl_1h_seconds
+    }
+    if (
+      typeof formData.cache_switch_min_tokens === 'number' &&
+      formData.cache_switch_min_tokens > 0
+    ) {
+      subsidyCfg.min_subsidize_tokens = formData.cache_switch_min_tokens
+    }
+    settingsObj.cache_switch_subsidy = subsidyCfg
+  } else if ('cache_switch_subsidy' in settingsObj) {
+    delete settingsObj.cache_switch_subsidy
   }
 
   return JSON.stringify(settingsObj)

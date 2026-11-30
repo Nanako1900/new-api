@@ -47,6 +47,9 @@ const (
 	// request, which differs from the base URL for absolute Advanced Custom routes
 	// and for adaptors that build official endpoints themselves.
 	ContextKeyUpstreamRequestOrigin ContextKey = "upstream_request_origin"
+	// ContextKeyStripUpstreamResponseHeaders lists per-request upstream response
+	// header names that must never be copied back to end clients.
+	ContextKeyStripUpstreamResponseHeaders ContextKey = "strip_upstream_response_headers"
 
 	ContextKeyAutoGroup           ContextKey = "auto_group"
 	ContextKeyAutoGroupIndex      ContextKey = "auto_group_index"
