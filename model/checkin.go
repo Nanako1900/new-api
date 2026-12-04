@@ -1,27 +1,156 @@
 package model
 
 import (
+	"errors"
 	"math/rand"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/cachex"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/go-redis/redis/v8"
+	"github.com/samber/hot"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
+)
+
+const (
+	CheckinLeaderboardLimit          = 10
+	checkinLeaderboardCacheTTL       = 60 * time.Second
+	checkinLeaderboardCacheCapacity  = 8
+	checkinLeaderboardCacheNamespace = "new-api:checkin:leaderboard:v1"
 )
 
 // Checkin 签到记录
 type Checkin struct {
-	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	UserId       int    `json:"user_id" gorm:"not null;uniqueIndex:idx_user_checkin_date"`
-	CheckinDate  string `json:"checkin_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_user_checkin_date"` // 格式: YYYY-MM-DD
-	QuotaAwarded int    `json:"quota_awarded" gorm:"not null"`
-	CreatedAt    int64  `json:"created_at" gorm:"bigint"`
+	Id           int    `json:"id" gorm:"primaryKey;autoIncrement;index:idx_checkin_date_quota,priority:4"`
+	UserId       int    `json:"user_id" gorm:"not null;uniqueIndex:idx_user_checkin_date,priority:1"`
+	CheckinDate  string `json:"checkin_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_user_checkin_date,priority:2;index:idx_checkin_date_quota,priority:1"` // 格式: YYYY-MM-DD
+	QuotaAwarded int    `json:"quota_awarded" gorm:"not null;index:idx_checkin_date_quota,priority:2"`
+	CreatedAt    int64  `json:"created_at" gorm:"bigint;index:idx_checkin_date_quota,priority:3"`
 }
 
 // CheckinRecord 用于API返回的签到记录（不包含敏感字段）
 type CheckinRecord struct {
 	CheckinDate  string `json:"checkin_date"`
 	QuotaAwarded int    `json:"quota_awarded"`
+}
+
+// CheckinLeaderboardEntry is an API-safe daily check-in leaderboard entry.
+type CheckinLeaderboardEntry struct {
+	Rank         int    `json:"rank"`
+	DisplayName  string `json:"display_name"`
+	QuotaAwarded int    `json:"quota_awarded"`
+	CheckedInAt  int64  `json:"checked_in_at"`
+	IsSelf       bool   `json:"is_self"`
+}
+
+// CheckinLeaderboardSelf describes the requesting user's standing for the day.
+type CheckinLeaderboardSelf struct {
+	Rank         int   `json:"rank"`
+	QuotaAwarded int   `json:"quota_awarded"`
+	CheckedInAt  int64 `json:"checked_in_at"`
+}
+
+// CheckinLeaderboard is the API response payload for the daily check-in luck leaderboard.
+type CheckinLeaderboard struct {
+	Date              string                    `json:"date"`
+	TotalParticipants int64                     `json:"total_participants"`
+	Items             []CheckinLeaderboardEntry `json:"items"`
+	Me                *CheckinLeaderboardSelf   `json:"me"`
+}
+
+type checkinLeaderboardSnapshotRow struct {
+	UserId       int    `json:"user_id" gorm:"column:user_id"`
+	Username     string `json:"username" gorm:"column:username"`
+	DisplayName  string `json:"display_name" gorm:"column:display_name"`
+	QuotaAwarded int    `json:"quota_awarded" gorm:"column:quota_awarded"`
+	CreatedAt    int64  `json:"created_at" gorm:"column:created_at"`
+}
+
+type checkinLeaderboardSnapshot struct {
+	Date              string                          `json:"date"`
+	TotalParticipants int64                           `json:"total_participants"`
+	Rows              []checkinLeaderboardSnapshotRow `json:"rows"`
+}
+
+var (
+	checkinLeaderboardCacheMu    sync.Mutex
+	checkinLeaderboardCache      *cachex.HybridCache[checkinLeaderboardSnapshot]
+	checkinLeaderboardCacheRedis *redis.Client
+	checkinLeaderboardGroup      singleflight.Group
+)
+
+func getCheckinLeaderboardCache() *cachex.HybridCache[checkinLeaderboardSnapshot] {
+	checkinLeaderboardCacheMu.Lock()
+	defer checkinLeaderboardCacheMu.Unlock()
+	if checkinLeaderboardCache == nil || checkinLeaderboardCacheRedis != common.RDB {
+		checkinLeaderboardCacheRedis = common.RDB
+		checkinLeaderboardCache = cachex.NewHybridCache[checkinLeaderboardSnapshot](cachex.HybridCacheConfig[checkinLeaderboardSnapshot]{
+			Namespace: cachex.Namespace(checkinLeaderboardCacheNamespace),
+			Redis:     common.RDB,
+			RedisEnabled: func() bool {
+				return common.RedisEnabled && common.RDB != nil
+			},
+			RedisCodec: cachex.JSONCodec[checkinLeaderboardSnapshot]{},
+			Memory: func() *hot.HotCache[string, checkinLeaderboardSnapshot] {
+				return hot.NewHotCache[string, checkinLeaderboardSnapshot](hot.LRU, checkinLeaderboardCacheCapacity).
+					WithTTL(checkinLeaderboardCacheTTL).
+					WithJanitor().
+					Build()
+			},
+		})
+	}
+	return checkinLeaderboardCache
+}
+
+// InvalidateCheckinLeaderboardCache clears the cached daily leaderboard snapshot for date.
+func InvalidateCheckinLeaderboardCache(date string) {
+	if date == "" {
+		return
+	}
+	_, _ = getCheckinLeaderboardCache().DeleteMany([]string{date})
+}
+
+func invalidateCheckinLeaderboardIfAffected(date string, quotaAwarded int) {
+	cache := getCheckinLeaderboardCache()
+	snapshot, found, err := cache.Get(date)
+	if err != nil {
+		_, _ = cache.DeleteMany([]string{date})
+		return
+	}
+	if !found {
+		return
+	}
+	if len(snapshot.Rows) < CheckinLeaderboardLimit || quotaAwarded >= snapshot.Rows[len(snapshot.Rows)-1].QuotaAwarded {
+		_, _ = cache.DeleteMany([]string{date})
+	}
+}
+
+// MaskCheckinLeaderboardName formats a leaderboard participant's public display name,
+// falling back from display_name to username and optionally masking characters.
+func MaskCheckinLeaderboardName(displayName, username string, maskName bool) string {
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = strings.TrimSpace(username)
+	}
+	if name == "" {
+		return "***"
+	}
+	if !maskName {
+		return name
+	}
+	runes := []rune(name)
+	switch len(runes) {
+	case 1, 2:
+		return string(runes[0]) + "***"
+	case 3, 4:
+		return string(runes[0]) + "***" + string(runes[len(runes)-1])
+	default:
+		return string(runes[:2]) + "***" + string(runes[len(runes)-1])
+	}
 }
 
 func (Checkin) TableName() string {
@@ -81,13 +210,19 @@ func UserCheckin(userId int) (*Checkin, error) {
 	}
 
 	// 根据数据库类型选择不同的策略
+	var result *Checkin
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		// SQLite 不支持嵌套事务，使用顺序操作 + 手动回滚
-		return userCheckinWithoutTransaction(checkin, userId, quotaAwarded)
+		result, err = userCheckinWithoutTransaction(checkin, userId, quotaAwarded)
+	} else {
+		// MySQL 和 PostgreSQL 支持事务，使用事务保证原子性
+		result, err = userCheckinWithTransaction(checkin, userId, quotaAwarded)
 	}
-
-	// MySQL 和 PostgreSQL 支持事务，使用事务保证原子性
-	return userCheckinWithTransaction(checkin, userId, quotaAwarded)
+	if err != nil {
+		return nil, err
+	}
+	invalidateCheckinLeaderboardIfAffected(today, quotaAwarded)
+	return result, nil
 }
 
 // userCheckinWithTransaction 使用事务执行签到（适用于 MySQL 和 PostgreSQL）
@@ -174,5 +309,117 @@ func GetUserCheckinStats(userId int, month string) (map[string]any, error) {
 		"checkin_count":    len(records),    // 本月签到次数
 		"checked_in_today": hasCheckedToday, // 今天是否已签到
 		"records":          checkinRecords,  // 本月签到记录详情（不含id和user_id）
+	}, nil
+}
+
+// GetDailyCheckinLeaderboard returns today's top check-in reward earners and the
+// requesting user's standing for the server's current date.
+func GetDailyCheckinLeaderboard(userId int, maskName bool) (*CheckinLeaderboard, error) {
+	return GetDailyCheckinLeaderboardForDate(time.Now().Format("2006-01-02"), userId, maskName)
+}
+
+// GetDailyCheckinLeaderboardForDate returns the daily check-in luck leaderboard
+// for a specific YYYY-MM-DD date.
+func GetDailyCheckinLeaderboardForDate(date string, userId int, maskName bool) (*CheckinLeaderboard, error) {
+	cache := getCheckinLeaderboardCache()
+	snapshot, found, err := cache.Get(date)
+	if err != nil || !found {
+		val, sfErr, _ := checkinLeaderboardGroup.Do(date, func() (any, error) {
+			var rows []checkinLeaderboardSnapshotRow
+			if qErr := DB.Table("checkins").
+				Select("checkins.user_id, users.username, users.display_name, checkins.quota_awarded, checkins.created_at").
+				Joins("INNER JOIN users ON users.id = checkins.user_id AND users.deleted_at IS NULL AND users.status = ?", common.UserStatusEnabled).
+				Where("checkins.checkin_date = ?", date).
+				Order("checkins.quota_awarded DESC, checkins.created_at ASC, checkins.id ASC").
+				Limit(CheckinLeaderboardLimit).
+				Scan(&rows).Error; qErr != nil {
+				return checkinLeaderboardSnapshot{}, qErr
+			}
+
+			var totalParticipants int64
+			if qErr := DB.Table("checkins").
+				Joins("INNER JOIN users ON users.id = checkins.user_id AND users.deleted_at IS NULL AND users.status = ?", common.UserStatusEnabled).
+				Where("checkins.checkin_date = ?", date).
+				Count(&totalParticipants).Error; qErr != nil {
+				return checkinLeaderboardSnapshot{}, qErr
+			}
+
+			loaded := checkinLeaderboardSnapshot{
+				Date:              date,
+				TotalParticipants: totalParticipants,
+				Rows:              rows,
+			}
+			_ = cache.SetWithTTL(date, loaded, checkinLeaderboardCacheTTL)
+			return loaded, nil
+		})
+		if sfErr != nil {
+			return nil, sfErr
+		}
+		snapshot = val.(checkinLeaderboardSnapshot)
+	}
+
+	items := make([]CheckinLeaderboardEntry, len(snapshot.Rows))
+	var me *CheckinLeaderboardSelf
+	for i, row := range snapshot.Rows {
+		isSelf := userId > 0 && row.UserId == userId
+		items[i] = CheckinLeaderboardEntry{
+			Rank:         i + 1,
+			DisplayName:  MaskCheckinLeaderboardName(row.DisplayName, row.Username, maskName),
+			QuotaAwarded: row.QuotaAwarded,
+			CheckedInAt:  row.CreatedAt,
+			IsSelf:       isSelf,
+		}
+		if isSelf {
+			me = &CheckinLeaderboardSelf{
+				Rank:         i + 1,
+				QuotaAwarded: row.QuotaAwarded,
+				CheckedInAt:  row.CreatedAt,
+			}
+		}
+	}
+
+	if me == nil && userId > 0 {
+		var selfCheckin Checkin
+		err := DB.Select("id, quota_awarded, created_at").
+			Where("user_id = ? AND checkin_date = ?", userId, date).
+			First(&selfCheckin).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			var higherCount int64
+			err = DB.Table("checkins").
+				Joins("INNER JOIN users ON users.id = checkins.user_id AND users.deleted_at IS NULL AND users.status = ?", common.UserStatusEnabled).
+				Where(
+					"checkins.checkin_date = ? AND (checkins.quota_awarded > ? OR (checkins.quota_awarded = ? AND (checkins.created_at < ? OR (checkins.created_at = ? AND checkins.id < ?))))",
+					date,
+					selfCheckin.QuotaAwarded,
+					selfCheckin.QuotaAwarded,
+					selfCheckin.CreatedAt,
+					selfCheckin.CreatedAt,
+					selfCheckin.Id,
+				).
+				Count(&higherCount).Error
+			if err != nil {
+				return nil, err
+			}
+			me = &CheckinLeaderboardSelf{
+				Rank:         int(higherCount) + 1,
+				QuotaAwarded: selfCheckin.QuotaAwarded,
+				CheckedInAt:  selfCheckin.CreatedAt,
+			}
+		}
+	}
+
+	totalParticipants := snapshot.TotalParticipants
+	if me != nil {
+		totalParticipants = max(totalParticipants, int64(me.Rank))
+	}
+
+	return &CheckinLeaderboard{
+		Date:              date,
+		TotalParticipants: totalParticipants,
+		Items:             items,
+		Me:                me,
 	}, nil
 }

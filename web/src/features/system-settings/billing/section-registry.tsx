@@ -227,6 +227,9 @@ const BILLING_SECTIONS = [
           enabled: settings['checkin_setting.enabled'],
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
+          leaderboardEnabled: settings['checkin_setting.leaderboard_enabled'],
+          leaderboardMaskName:
+            settings['checkin_setting.leaderboard_mask_name'],
         }}
       />
     ),

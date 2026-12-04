@@ -383,6 +383,8 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'checkin_setting.leaderboard_enabled': boolean
+  'checkin_setting.leaderboard_mask_name': boolean
 }
 
 export type OperationsSettings = {

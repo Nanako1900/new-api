@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Check-in leaderboard is not enabled',
+  'Top',
   'The Claude Code User-Agent preset cannot include custom rules',
   'User-Agent allowlist must contain between 1 and 20 rules',
   'User-Agent rules must use exact or prefix matching',

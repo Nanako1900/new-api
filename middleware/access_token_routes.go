@@ -111,6 +111,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/2fa/disable":                   accessTokenScopeRule("account_security:write"),
 	"POST /api/user/2fa/backup_codes":              accessTokenScopeRule("account_security:write"),
 	"GET /api/user/checkin":                        accessTokenScopeRule("wallet:read"),
+	"GET /api/user/checkin/leaderboard":            accessTokenScopeRule("wallet:read"),
 	"POST /api/user/checkin":                       accessTokenScopeRule("wallet:write"),
 	"GET /api/user/cache_subsidy":                  accessTokenScopeRule("wallet:read"),
 	"POST /api/user/cache_subsidy/claim":           accessTokenScopeRule("wallet:write"),

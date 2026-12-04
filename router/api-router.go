@@ -163,6 +163,7 @@ func SetApiRouter(router *gin.Engine) {
 
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
+				selfRoute.GET("/checkin/leaderboard", controller.GetCheckinLeaderboard)
 				selfRoute.POST("/checkin", middleware.UserCriticalRateLimit("checkin"), middleware.CaptchaGate(middleware.CaptchaScopeCheckin), controller.DoCheckin)
 
 				// Cache subsidy campaigns

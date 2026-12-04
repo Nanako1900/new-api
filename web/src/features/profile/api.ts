@@ -31,6 +31,7 @@ import type {
   UpdateUserSettingsRequest,
   CheckinStatusResponse,
   CheckinResponse,
+  CheckinLeaderboardResponse,
   AccountSecurityResult,
   EmailBindingFlow,
 } from './types'
@@ -292,6 +293,8 @@ export async function getCheckinStatus(
   return res.data
 }
 
+export const CHECKIN_LEADERBOARD_QUERY_KEY = ['checkin-leaderboard'] as const
+
 /**
  * Perform daily checkin
  */
@@ -301,5 +304,15 @@ export async function performCheckin(
   const res = await api.post('/api/user/checkin', undefined, {
     headers: captchaHeaders(captchaToken),
   })
+  return res.data
+}
+
+/**
+ * Get today's check-in luck leaderboard
+ */
+export async function getCheckinLeaderboard(): Promise<
+  ApiResponse<CheckinLeaderboardResponse>
+> {
+  const res = await api.get('/api/user/checkin/leaderboard')
   return res.data
 }

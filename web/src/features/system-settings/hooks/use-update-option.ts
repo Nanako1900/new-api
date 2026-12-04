@@ -53,6 +53,8 @@ const STATUS_RELATED_KEYS = new Set([
   'passkey.origins',
   'QuotaRemindEnabled',
   'QuotaRemindThreshold',
+  'checkin_setting.enabled',
+  'checkin_setting.leaderboard_enabled',
 ])
 
 export function useUpdateOption() {
@@ -74,6 +76,13 @@ export function useUpdateOption() {
           } catch {
             /* empty */
           }
+        }
+
+        if (
+          variables.key === 'checkin_setting.leaderboard_enabled' ||
+          variables.key === 'checkin_setting.leaderboard_mask_name'
+        ) {
+          queryClient.invalidateQueries({ queryKey: ['checkin-leaderboard'] })
         }
 
         toast.success(i18next.t('Setting updated successfully'))
