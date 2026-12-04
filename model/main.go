@@ -357,6 +357,7 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&PaymentSettlement{},
 		&AffiliateAccount{},
 		&AffiliateOrder{},
 		&AffiliateEntry{},

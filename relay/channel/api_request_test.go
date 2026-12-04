@@ -288,4 +288,24 @@ func TestCaptureUpstreamAccountHeaders(t *testing.T) {
 		}, info)
 		assert.Nil(t, info.UpstreamAccount)
 	})
+
+	t.Run("passively_captures_cpa_account_header_without_cache_subsidy", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		info := &relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 9},
+		}
+		hdr := make(http.Header)
+		hdr.Set(dto.DefaultCacheSwitchAccountIdHeader, "acct-cpa-007")
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     hdr,
+		}
+		captureUpstreamAccountHeaders(c, resp, info)
+		require.NotNil(t, info.UpstreamAccount)
+		assert.Equal(t, "acct-cpa-007", info.UpstreamAccount.AccountID)
+		stripHeaders, ok := common.GetContextKeyType[[]string](c, constant.ContextKeyStripUpstreamResponseHeaders)
+		require.True(t, ok)
+		assert.Contains(t, stripHeaders, dto.DefaultCacheSwitchAccountIdHeader)
+	})
 }

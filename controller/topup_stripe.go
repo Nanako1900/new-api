@@ -371,14 +371,6 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		"currency":     strings.ToUpper(event.GetObjectValue("currency")),
 		"event_type":   string(event.Type),
 	}
-	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(payload), model.PaymentProviderStripe, ""); err == nil {
-		logger.LogInfo(ctx, common.LogText("Stripe subscription order processed trade_no=%s event_type=%s client_ip=%s", referenceId, string(event.Type), callerIp))
-		return nil
-	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
-		logger.LogError(ctx, common.LogText("Stripe subscription order processing failed trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))
-		return err
-	}
-
 	total, totalErr := decimal.NewFromString(event.GetObjectValue("amount_total"))
 	tax := decimal.Zero
 	if value := event.GetObjectValue("total_details", "amount_tax"); value != "" {
@@ -388,10 +380,30 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 			return taxErr
 		}
 	}
+	var subSettlements []model.PaymentSettlementInput
+	if totalErr == nil {
+		subSettlements = append(subSettlements, model.PaymentSettlementInput{
+			Currency:            strings.ToUpper(event.GetObjectValue("currency")),
+			GrossPaidMinorUnits: total.IntPart(),
+			TaxMinorUnits:       tax.IntPart(),
+		})
+	}
+	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(payload), model.PaymentProviderStripe, "", subSettlements...); err == nil {
+		logger.LogInfo(ctx, common.LogText("Stripe subscription order processed trade_no=%s event_type=%s client_ip=%s", referenceId, string(event.Type), callerIp))
+		return nil
+	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
+		logger.LogError(ctx, common.LogText("Stripe subscription order processing failed trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))
+		return err
+	}
+
 	if totalErr != nil {
 		return totalErr
 	}
-	err := model.Recharge(referenceId, customerId, callerIp, model.AffiliatePayment{Amount: total.Sub(tax).Div(decimal.NewFromInt(100)).String(), Currency: event.GetObjectValue("currency")})
+	err := model.Recharge(referenceId, customerId, callerIp, model.AffiliatePayment{
+		Amount:    total.Sub(tax).Div(decimal.NewFromInt(100)).String(),
+		Currency:  event.GetObjectValue("currency"),
+		TaxAmount: tax.Div(decimal.NewFromInt(100)).String(),
+	})
 	if err != nil {
 		logger.LogError(ctx, common.LogText("Stripe top-up processing failed trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))
 		return err

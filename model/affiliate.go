@@ -105,8 +105,10 @@ type AffiliateGraphLock struct {
 
 type AffiliatePayment struct {
 	// Amount is the verified payment total minus tax, in the original currency.
-	Amount   string `json:"amount"`
-	Currency string `json:"currency"`
+	Amount      string `json:"amount"`
+	Currency    string `json:"currency"`
+	TaxAmount   string `json:"tax_amount,omitempty"`
+	MerchantFee string `json:"merchant_fee,omitempty"`
 }
 
 type AffiliateSummary struct {

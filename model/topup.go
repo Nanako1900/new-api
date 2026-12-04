@@ -80,6 +80,9 @@ func (topUp *TopUp) Insert() error {
 		if err := tx.Create(topUp).Error; err != nil {
 			return err
 		}
+		if err := snapshotTopUpPaymentSettlementTx(tx, topUp); err != nil {
+			return err
+		}
 		return snapshotAffiliateOrder(tx, topUp)
 	})
 }
@@ -242,6 +245,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, p
 		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
 			return err
 		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
+			return err
+		}
 		return settleAffiliateOrder(tx, topUp, payments)
 	})
 	if err != nil {
@@ -304,6 +310,9 @@ func Recharge(referenceId string, customerId string, callerIp string, payments .
 			return ErrInvalidTopUpQuota
 		}
 		if err := creditTopUpQuota(tx, topUp.UserId, quota, map[string]any{"stripe_customer": customerId}); err != nil {
+			return err
+		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
 		return settleAffiliateOrder(tx, topUp, payments)
@@ -530,6 +539,9 @@ func ManualCompleteTopUp(tradeNo string, callerIp string, payments ...AffiliateP
 			return err
 		}
 
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
+			return err
+		}
 		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
 			return err
 		}
@@ -617,6 +629,9 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		if err := creditTopUpQuota(tx, topUp.UserId, quota, updateFields); err != nil {
 			return err
 		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
+			return err
+		}
 		return settleAffiliateOrder(tx, topUp, payments)
 	})
 
@@ -677,6 +692,9 @@ func RechargeWaffo(tradeNo string, callerIp string, payments ...AffiliatePayment
 		}
 
 		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
+			return err
+		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
 		return settleAffiliateOrder(tx, topUp, payments)
@@ -740,6 +758,9 @@ func RechargeWaffoPancake(tradeNo string, payments ...AffiliatePayment) (err err
 		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
 			return err
 		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
+			return err
+		}
 		return settleAffiliateOrder(tx, topUp, payments)
 	})
 
@@ -793,6 +814,9 @@ func RechargeNanakoPay(tradeNo string, callerIp string, payments ...AffiliatePay
 			return err
 		}
 		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
+			return err
+		}
+		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
 		return settleAffiliateOrder(tx, topUp, payments)
