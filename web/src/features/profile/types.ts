@@ -241,3 +241,33 @@ export interface CheckinResponse {
   /** Quota awarded for this check-in */
   quota_awarded: number
 }
+
+/**
+ * Single row on the daily check-in luck leaderboard
+ */
+export interface CheckinLeaderboardEntry {
+  rank: number
+  display_name: string
+  quota_awarded: number
+  checked_in_at: number
+  is_self: boolean
+}
+
+/**
+ * Current user's standing on the daily check-in luck leaderboard
+ */
+export interface CheckinLeaderboardSelf {
+  rank: number
+  quota_awarded: number
+  checked_in_at: number
+}
+
+/**
+ * Daily check-in luck leaderboard response
+ */
+export interface CheckinLeaderboardResponse {
+  date: string
+  total_participants: number
+  items: CheckinLeaderboardEntry[]
+  me: CheckinLeaderboardSelf | null
+}

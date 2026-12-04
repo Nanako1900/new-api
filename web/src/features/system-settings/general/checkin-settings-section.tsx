@@ -47,17 +47,19 @@ const schema = z.object({
   enabled: z.boolean(),
   minQuota: z.coerce.number().int().min(0),
   maxQuota: z.coerce.number().int().min(0),
+  leaderboardEnabled: z.boolean(),
+  leaderboardMaskName: z.boolean(),
 })
 
 type Values = z.infer<typeof schema>
 
-export function CheckinSettingsSection({
-  defaultValues,
-}: {
+export function CheckinSettingsSection(props: {
   defaultValues: {
     enabled: boolean
     minQuota: number
     maxQuota: number
+    leaderboardEnabled: boolean
+    leaderboardMaskName: boolean
   }
 }) {
   const { t } = useTranslation()
@@ -66,36 +68,55 @@ export function CheckinSettingsSection({
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
     defaultValues: {
-      enabled: defaultValues.enabled,
-      minQuota: defaultValues.minQuota,
-      maxQuota: defaultValues.maxQuota,
+      enabled: props.defaultValues.enabled,
+      minQuota: props.defaultValues.minQuota,
+      maxQuota: props.defaultValues.maxQuota,
+      leaderboardEnabled: props.defaultValues.leaderboardEnabled,
+      leaderboardMaskName: props.defaultValues.leaderboardMaskName,
     },
   })
 
   const { isDirty, isSubmitting } = form.formState
   const enabled = form.watch('enabled')
+  const leaderboardEnabled = form.watch('leaderboardEnabled')
 
   async function onSubmit(values: Values) {
     const updates: Array<{ key: string; value: string }> = []
 
-    if (values.enabled !== defaultValues.enabled) {
+    if (values.enabled !== props.defaultValues.enabled) {
       updates.push({
         key: 'checkin_setting.enabled',
         value: String(values.enabled),
       })
     }
 
-    if (values.minQuota !== defaultValues.minQuota) {
+    if (values.minQuota !== props.defaultValues.minQuota) {
       updates.push({
         key: 'checkin_setting.min_quota',
         value: String(values.minQuota),
       })
     }
 
-    if (values.maxQuota !== defaultValues.maxQuota) {
+    if (values.maxQuota !== props.defaultValues.maxQuota) {
       updates.push({
         key: 'checkin_setting.max_quota',
         value: String(values.maxQuota),
+      })
+    }
+
+    if (values.leaderboardEnabled !== props.defaultValues.leaderboardEnabled) {
+      updates.push({
+        key: 'checkin_setting.leaderboard_enabled',
+        value: String(values.leaderboardEnabled),
+      })
+    }
+
+    if (
+      values.leaderboardMaskName !== props.defaultValues.leaderboardMaskName
+    ) {
+      updates.push({
+        key: 'checkin_setting.leaderboard_mask_name',
+        value: String(values.leaderboardMaskName),
       })
     }
 
@@ -146,51 +167,105 @@ export function CheckinSettingsSection({
           />
 
           {enabled && (
-            <div className='grid gap-6 sm:grid-cols-2'>
-              <FormField
-                control={form.control}
-                name='minQuota'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Minimum check-in quota')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        placeholder={t('1000')}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('Minimum quota amount awarded for check-in')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+            <>
+              <div className='grid gap-6 sm:grid-cols-2'>
+                <FormField
+                  control={form.control}
+                  name='minQuota'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Minimum check-in quota')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={0}
+                          placeholder={t('1000')}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('Minimum quota amount awarded for check-in')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='maxQuota'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Maximum check-in quota')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={0}
+                          placeholder={t('10000')}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('Maximum quota amount awarded for check-in')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
 
               <FormField
                 control={form.control}
-                name='maxQuota'
+                name='leaderboardEnabled'
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Maximum check-in quota')}</FormLabel>
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Enable daily check-in leaderboard')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          "Show today's top check-in reward earners next to check-in"
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
                     <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        placeholder={t('10000')}
-                        {...field}
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={updateOption.isPending || isSubmitting}
                       />
                     </FormControl>
-                    <FormDescription>
-                      {t('Maximum quota amount awarded for check-in')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
+                  </SettingsSwitchItem>
                 )}
               />
-            </div>
+
+              {leaderboardEnabled && (
+                <FormField
+                  control={form.control}
+                  name='leaderboardMaskName'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Mask leaderboard usernames')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Hide middle characters of display names on the daily check-in leaderboard'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          disabled={updateOption.isPending || isSubmitting}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+              )}
+            </>
           )}
         </SettingsForm>
       </Form>

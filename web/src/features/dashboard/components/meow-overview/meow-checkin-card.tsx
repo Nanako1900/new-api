@@ -23,8 +23,14 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getCheckinStatus, performCheckin } from '@/features/profile/api'
+import {
+  CHECKIN_LEADERBOARD_QUERY_KEY,
+  getCheckinStatus,
+  performCheckin,
+} from '@/features/profile/api'
+import { CheckinLeaderboard } from '@/features/profile/components/checkin-leaderboard'
 import { useCaptcha } from '@/hooks/use-captcha'
+import { useStatus } from '@/hooks/use-status'
 import { getSelf } from '@/lib/api'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -41,12 +47,17 @@ import {
 import { MeowCheckinMonth } from './meow-checkin-month'
 import { MeowCheckinWeek } from './meow-checkin-week'
 
-type CheckinView = 'week' | 'month'
+type CheckinView = 'week' | 'month' | 'leaderboard'
 
-const CHECKIN_VIEWS: { id: CheckinView; label: string }[] = [
+const BASE_CHECKIN_VIEWS: { id: CheckinView; label: string }[] = [
   { id: 'week', label: 'Week' },
   { id: 'month', label: 'Month' },
 ]
+
+const LEADERBOARD_CHECKIN_VIEW: { id: CheckinView; label: string } = {
+  id: 'leaderboard',
+  label: 'Top',
+}
 
 /**
  * Month check-in records. Shares the query key with the profile page's
@@ -73,8 +84,17 @@ function useCheckinMonth(month: string, enabled: boolean) {
  */
 export function MeowCheckinCard() {
   const { t } = useTranslation()
+  const { status } = useStatus()
   const setUser = useAuthStore((state) => state.auth.setUser)
   const [checkinLoading, setCheckinLoading] = useState(false)
+  const leaderboardEnabled = status?.checkin_leaderboard_enabled === true
+  const checkinViews = useMemo(
+    () =>
+      leaderboardEnabled
+        ? [...BASE_CHECKIN_VIEWS, LEADERBOARD_CHECKIN_VIEW]
+        : BASE_CHECKIN_VIEWS,
+    [leaderboardEnabled]
+  )
 
   const today = useMemo(() => new Date(), [])
   const week = useMemo(() => lastSevenDays(today), [today])
@@ -103,10 +123,12 @@ export function MeowCheckinCard() {
   }, [current.data, previous.data])
 
   const [view, setView] = useState<CheckinView>('week')
+  const activeView: CheckinView =
+    view === 'leaderboard' && !leaderboardEnabled ? 'week' : view
   const [viewMonth, setViewMonth] = useState(
     () => new Date(today.getFullYear(), today.getMonth(), 1)
   )
-  const shown = useCheckinMonth(toMonthKey(viewMonth), view === 'month')
+  const shown = useCheckinMonth(toMonthKey(viewMonth), activeView === 'month')
   const monthAwards = useMemo(() => {
     const awards = new Map<string, number>()
     for (const record of shown.data?.stats?.records ?? []) {
@@ -131,6 +153,9 @@ export function MeowCheckinCard() {
           `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
         )
         void queryClient.invalidateQueries({ queryKey: ['checkin-status'] })
+        void queryClient.invalidateQueries({
+          queryKey: CHECKIN_LEADERBOARD_QUERY_KEY,
+        })
         // Refresh the balance shown on the overview.
         const self = await getSelf().catch(() => null)
         if (self?.success && self.data) setUser(self.data)
@@ -162,11 +187,11 @@ export function MeowCheckinCard() {
           </span>
         </div>
         <Tabs
-          value={view}
+          value={activeView}
           onValueChange={(value) => setView(value as CheckinView)}
         >
           <TabsList className='h-8 rounded-[10px] p-0.5'>
-            {CHECKIN_VIEWS.map((item) => (
+            {checkinViews.map((item) => (
               <TabsTrigger
                 key={item.id}
                 value={item.id}
@@ -179,14 +204,15 @@ export function MeowCheckinCard() {
         </Tabs>
       </div>
 
-      {view === 'week' ? (
+      {activeView === 'week' && (
         <MeowCheckinWeek
           days={week}
           todayKey={todayKey}
           checkedDates={checkedDates}
           isLoading={current.isLoading}
         />
-      ) : (
+      )}
+      {activeView === 'month' && (
         <MeowCheckinMonth
           month={viewMonth}
           onMonthChange={setViewMonth}
@@ -197,6 +223,9 @@ export function MeowCheckinCard() {
           totalQuota={shown.data?.stats?.total_quota ?? 0}
           isLoading={shown.isLoading}
         />
+      )}
+      {activeView === 'leaderboard' && (
+        <CheckinLeaderboard enabled={leaderboardEnabled} />
       )}
 
       <Button

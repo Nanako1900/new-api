@@ -40,6 +40,30 @@ func GetCheckinStatus(c *gin.Context) {
 	})
 }
 
+// GetCheckinLeaderboard 获取今日签到手气排行榜
+func GetCheckinLeaderboard(c *gin.Context) {
+	setting := operation_setting.GetCheckinSetting()
+	if !setting.Enabled {
+		common.ApiErrorT(c, "Check-in feature is not enabled")
+		return
+	}
+	if !setting.LeaderboardEnabled {
+		common.ApiErrorT(c, "Check-in leaderboard is not enabled")
+		return
+	}
+
+	leaderboard, err := model.GetDailyCheckinLeaderboard(c.GetInt("id"), setting.LeaderboardMaskName)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    leaderboard,
+	})
+}
+
 // DoCheckin 执行用户签到
 func DoCheckin(c *gin.Context) {
 	// The captcha gate recorded this request as a check-in; withdraw it when

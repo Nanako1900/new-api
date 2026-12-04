@@ -38,6 +38,7 @@ export function Profile() {
   const permissions = useAuthStore((s) => s.auth.user?.permissions)
 
   const checkinEnabled = status?.checkin_enabled === true
+  const checkinLeaderboardEnabled = status?.checkin_leaderboard_enabled === true
   const canConfigureSidebar = permissions?.sidebar_settings !== false
   // Older cached status payloads lack these fields; the site default is on.
   const quotaRemindEnabled = status?.quota_remind_enabled !== false
@@ -73,7 +74,10 @@ export function Profile() {
 
               <div className='space-y-4 sm:space-y-6 xl:sticky xl:top-6'>
                 {checkinEnabled && (
-                  <CheckinCalendarCard checkinEnabled={checkinEnabled} />
+                  <CheckinCalendarCard
+                    checkinEnabled={checkinEnabled}
+                    leaderboardEnabled={checkinLeaderboardEnabled}
+                  />
                 )}
                 {canConfigureSidebar && <SidebarModulesCard />}
               </div>
