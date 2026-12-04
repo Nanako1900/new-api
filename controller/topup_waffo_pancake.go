@@ -506,7 +506,12 @@ func WaffoPancakeWebhook(c *gin.Context) {
 		}
 		LockOrder(tradeNo)
 		defer UnlockOrder(tradeNo)
-		if err := model.CompleteSubscriptionOrder(tradeNo, string(bodyBytes), model.PaymentProviderWaffoPancake, ""); err != nil {
+		subSettlement := model.PaymentSettlementInput{
+			Currency:            event.Data.Currency,
+			GrossPaidMinorUnits: model.ParseMajorToMinorUnits(event.Data.Amount, event.Data.Currency),
+			TaxMinorUnits:       model.ParseMajorToMinorUnits(event.Data.TaxAmount, event.Data.Currency),
+		}
+		if err := model.CompleteSubscriptionOrder(tradeNo, string(bodyBytes), model.PaymentProviderWaffoPancake, "", subSettlement); err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake subscription completion failed trade_no=%s event_id=%s order_id=%s client_ip=%s error=%q", tradeNo, event.ID, event.Data.OrderID, c.ClientIP(), err.Error()))
 			c.String(http.StatusInternalServerError, "retry")
 			return
@@ -555,5 +560,6 @@ func waffoPancakeCashbackPayment(data service.WaffoPancakeWebhookData) model.Aff
 		return payment
 	}
 	payment.Amount = total.Sub(tax).String()
+	payment.TaxAmount = tax.String()
 	return payment
 }

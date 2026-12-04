@@ -85,6 +85,12 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		if len(relayInfo.RequestPluginSteps) > 0 {
 			other.SetAdmin("request_plugins", relayInfo.RequestPluginSteps)
 		}
+		if relayInfo.UpstreamAccount != nil && relayInfo.UpstreamAccount.AccountID != "" {
+			other.SetAdmin("cpa_account_id", relayInfo.UpstreamAccount.AccountID)
+			if relayInfo.UpstreamAccount.Switched {
+				other.SetAdmin("cpa_account_switched", true)
+			}
+		}
 	}
 	if common.GetContextKeyBool(ctx, constant.ContextKeyChannelIsMultiKey) {
 		other.SetAdmin("is_multi_key", true)

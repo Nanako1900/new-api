@@ -616,26 +616,48 @@ func captureUpstreamAccountHeaders(c *gin.Context, resp *http.Response, info *co
 		return
 	}
 	cfg := info.ChannelOtherSettings.CacheSwitchSubsidy
-	if cfg == nil || !cfg.Enabled {
-		return
-	}
-	if c != nil {
-		common2.SetContextKey(c, appconstant.ContextKeyStripUpstreamResponseHeaders, cfg.StripHeaderNames())
+	subsidyEnabled := cfg != nil && cfg.Enabled
+
+	accountHeader := dto.DefaultCacheSwitchAccountIdHeader
+	switchFlagHeader := dto.DefaultCacheSwitchFlagHeader
+	switchReasonHeader := dto.DefaultCacheSwitchReasonHeader
+	if subsidyEnabled {
+		accountHeader = cfg.EffectiveAccountIdHeader()
+		switchFlagHeader = cfg.EffectiveSwitchFlagHeader()
+		switchReasonHeader = cfg.EffectiveSwitchReasonHeader()
+		if c != nil {
+			common2.SetContextKey(c, appconstant.ContextKeyStripUpstreamResponseHeaders, cfg.StripHeaderNames())
+		}
+	} else {
+		// Passively capture standard CPA account headers for finance reconciliation
+		// even when cache-switch subsidy is not enabled, stripping them from client output.
+		if strings.TrimSpace(resp.Header.Get(accountHeader)) == "" &&
+			strings.TrimSpace(resp.Header.Get(switchFlagHeader)) == "" &&
+			strings.TrimSpace(resp.Header.Get(switchReasonHeader)) == "" {
+			return
+		}
+		if c != nil {
+			common2.SetContextKey(c, appconstant.ContextKeyStripUpstreamResponseHeaders, []string{
+				accountHeader,
+				switchFlagHeader,
+				switchReasonHeader,
+			})
+		}
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return
 	}
 
-	rawAccountID := strings.TrimSpace(resp.Header.Get(cfg.EffectiveAccountIdHeader()))
+	rawAccountID := strings.TrimSpace(resp.Header.Get(accountHeader))
 	accountID, ok := sanitizeUpstreamHeaderValue(rawAccountID, dto.MaxCacheSwitchHeaderValueLen)
 	if rawAccountID != "" && !ok && c != nil {
-		logger.LogWarn(c, common2.LogText("ignored invalid upstream account header %s on channel %d", cfg.EffectiveAccountIdHeader(), info.ChannelId))
+		logger.LogWarn(c, common2.LogText("ignored invalid upstream account header %s on channel %d", accountHeader, info.ChannelId))
 	}
 
-	switchFlagRaw := strings.TrimSpace(resp.Header.Get(cfg.EffectiveSwitchFlagHeader()))
+	switchFlagRaw := strings.TrimSpace(resp.Header.Get(switchFlagHeader))
 	switched := switchFlagRaw == "1" || strings.EqualFold(switchFlagRaw, "true")
 
-	rawReason := strings.TrimSpace(resp.Header.Get(cfg.EffectiveSwitchReasonHeader()))
+	rawReason := strings.TrimSpace(resp.Header.Get(switchReasonHeader))
 	switchReason, _ := sanitizeUpstreamHeaderValue(rawReason, 64)
 
 	if accountID == "" && !switched && switchReason == "" {

@@ -545,7 +545,11 @@ func fulfillNanakoPaySubscriptionOrder(ctx context.Context, eventID, tradeNo str
 		"amount":   remoteOrder.Amount,
 		"currency": strings.ToUpper(remoteOrder.Currency),
 	}
-	if err := model.CompleteSubscriptionOrder(tradeNo, common.GetJsonString(payload), model.PaymentProviderNanakoPay, ""); err != nil {
+	subSettlement := model.PaymentSettlementInput{
+		Currency:            strings.ToUpper(remoteOrder.Currency),
+		GrossPaidMinorUnits: remoteOrder.Amount,
+	}
+	if err := model.CompleteSubscriptionOrder(tradeNo, common.GetJsonString(payload), model.PaymentProviderNanakoPay, "", subSettlement); err != nil {
 		if errors.Is(err, model.ErrSubscriptionOrderNotFound) || errors.Is(err, model.ErrPaymentMethodMismatch) {
 			logger.LogWarn(ctx, common.LogText("Nanako Pay subscription order skipped event_id=%s trade_no=%s error=%q", eventID, tradeNo, err.Error()))
 			return nil
