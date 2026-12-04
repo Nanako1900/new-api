@@ -125,3 +125,25 @@ test('with reduced motion the chat shows the finished reply at once', async () =
   ).toBeInTheDocument()
   expect(screen.getByText('Logged to usage')).toBeInTheDocument()
 })
+
+test('the base URL chat keeps room for every reply from the start, so a reply that wraps cannot push the page down', async () => {
+  renderVisual({ visual: 'base-url' })
+
+  const visual = await screen.findByRole('img', { name: /\.env file/i })
+  const reserved = [...visual.querySelectorAll('[data-answer-sizer]')]
+
+  // Both replies are laid out unseen in the bubble, whichever one is showing.
+  expect(
+    reserved.map((sizer) => sizer.getAttribute('data-answer-sizer'))
+  ).toEqual([
+    'Here and ready. Same SDK, same code, just a new Base URL.',
+    'Same key, same endpoint. Each call lands in your usage log.',
+  ])
+  for (const sizer of reserved) {
+    expect(sizer).toHaveClass('invisible')
+    expect(sizer).toHaveAttribute('aria-hidden', 'true')
+  }
+  // The question row holds both questions too; only the current one shows.
+  expect(visual).toHaveTextContent('Hi Claude, are you there?')
+  expect(visual).toHaveTextContent('And you, GPT?')
+})
