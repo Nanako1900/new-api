@@ -22,7 +22,6 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 // MeowAPI: light / dark switch like the home page, instead of the theme drawer.
 import { ThemeSwitch as ConfigDrawer } from '@/components/theme-switch'
-import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
@@ -114,9 +113,9 @@ export function AppHeader({
 
   return (
     <Header>
+      {/* MeowAPI: keep @container/system-brand for meow.css without the version badge. */}
       <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
         <SystemBrand variant='inline' />
-        <SystemUpdateAction presentation='version' />
       </div>
 
       {leftContent ? (
