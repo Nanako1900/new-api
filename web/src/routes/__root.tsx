@@ -27,6 +27,7 @@ import {
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useEffect } from 'react'
 
+import { MeowSnow } from '@/components/meow-snow'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
@@ -98,11 +99,12 @@ function RootComponent() {
   // site, where the devtools toggles would cover the sidebar foot.
   const showDevtools =
     import.meta.env.MODE === 'development' &&
-    globalThis.localStorage?.getItem('meow-preview') !== '1'
+    !globalThis.localStorage?.getItem('meow-preview')
 
   return (
     <ThemeCustomizationProvider>
       <NavigationProgress />
+      <MeowSnow />
       <Outlet />
       <Toaster closeButton duration={5000} position='top-center' richColors />
       {showDevtools && (

@@ -1074,4 +1074,11 @@ export const STATIC_I18N_KEYS = [
   'The campaign window must have ended at least 5 minutes ago',
   'Invalid cache subsidy campaign settings',
   "This action is not allowed in the campaign's current status",
+  // MeowAPI events (features/events/lib/events.ts)
+  'Ended',
+  'Meowy Christmas card packs',
+  'Open a card pack every day, collect the Christmas cats and swap duplicates with other players.',
+  // MeowAPI admin time windows (lib/meow-site-time.ts)
+  'Set both the start and the end, or leave both empty.',
+  'The end must be after the start.',
 ] as const

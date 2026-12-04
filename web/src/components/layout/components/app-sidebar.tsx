@@ -20,6 +20,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 
 import { Sidebar, SidebarContent, SidebarRail } from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
+import { EventsSidebarEntry } from '@/features/events/components/events-sidebar-entry'
 import { OnboardingSidebarEntry } from '@/features/onboarding/components/onboarding-sidebar-entry'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
@@ -54,6 +55,7 @@ export function AppSidebar() {
       {view && <SidebarViewHeader view={view} />}
 
       <SidebarContent className='py-2'>
+        {!view && <EventsSidebarEntry />}
         <AnimatePresence mode='wait' initial={false}>
           <motion.div
             key={key}

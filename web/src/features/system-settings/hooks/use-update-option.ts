@@ -31,6 +31,8 @@ const STATUS_RELATED_KEYS = new Set([
   'HeaderNavModules',
   'HomeHeroVisual',
   'CommunitySupportQRCode',
+  'MeowEventSchedule',
+  'MeowSeasonTheme',
   'SidebarModulesAdmin',
   'Notice',
   'LogConsumeEnabled',

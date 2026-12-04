@@ -123,6 +123,9 @@ func GetStatus(c *gin.Context) {
 		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
 		// Built-in home page: which visual sits beside the hero headline.
 		"home_hero_visual": common.OptionMap["HomeHeroVisual"],
+		// MeowAPI: the admin's seasonal theme switch and event dates, as saved (JSON strings).
+		"meow_season_theme":   common.OptionMap["MeowSeasonTheme"],
+		"meow_event_schedule": common.OptionMap["MeowEventSchedule"],
 
 		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,
 		"oidc_client_id":              system_setting.GetOIDCSettings().ClientId,

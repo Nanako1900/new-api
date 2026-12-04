@@ -40,6 +40,8 @@ const defaultSiteSettings: SiteSettings = {
   SidebarModulesAdmin: '',
   HomeHeroVisual: '',
   CommunitySupportQRCode: '',
+  MeowSeasonTheme: '',
+  MeowEventSchedule: '',
 }
 
 export function SiteSettings() {

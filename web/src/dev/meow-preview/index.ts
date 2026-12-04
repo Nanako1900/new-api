@@ -27,6 +27,10 @@ For commercial licensing, please contact support@quantumnous.com
  * write returns a "not saved" message.
  *
  * Turn on with `?meow-preview=1`, off with `?meow-preview=0`.
+ * `?meow-preview=admin` signs the sample user in as a super admin, to look at
+ * System Settings. There, the two MeowAPI options (seasonal theme, event
+ * schedule) save to memory and the site reacts as it would live; every other
+ * setting is empty and does not save.
  */
 import axios, {
   type AxiosResponse,
@@ -69,13 +73,40 @@ const PASS_THROUGH = [
 export function isMeowPreviewEnabled(): boolean {
   try {
     const flag = new URLSearchParams(window.location.search).get(STORAGE_KEY)
-    if (flag === '1') localStorage.setItem(STORAGE_KEY, '1')
+    if (flag === '1' || flag === 'admin') {
+      localStorage.setItem(STORAGE_KEY, flag)
+    }
     if (flag === '0') localStorage.removeItem(STORAGE_KEY)
-    return localStorage.getItem(STORAGE_KEY) === '1'
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return saved === '1' || saved === 'admin'
   } catch {
     return false
   }
 }
+
+/** The preview was turned on with `?meow-preview=admin`. */
+function isAdminPreview(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === 'admin'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * MeowAPI options the admin preview can save (in memory, until reload). The
+ * preview starts with the Christmas event switched on, so there is an event
+ * to look at; the settings page and the site both read it from here.
+ */
+const SAVABLE_OPTIONS = new Set(['MeowSeasonTheme', 'MeowEventSchedule'])
+const optionEdits = new Map<string, string>([
+  [
+    'MeowEventSchedule',
+    JSON.stringify({
+      'xmas-2026': { enabled: true, startsAt: '', endsAt: '' },
+    }),
+  ],
+])
 
 let checkedInToday = false
 let cacheSubsidyClaimedAt = 0
@@ -118,10 +149,23 @@ function mockResponse(
       // Like the live API, without the `sk-` the console adds.
       return ok({ key: 'meowpreview0000000000000000' })
     }
+    if (method === 'put' && path === '/api/option/') {
+      const option = (typeof body === 'string' ? JSON.parse(body) : body) as {
+        key: string
+        value: unknown
+      }
+      if (SAVABLE_OPTIONS.has(option.key)) {
+        optionEdits.set(option.key, String(option.value))
+        return ok(null)
+      }
+    }
     return { success: false, message: '本地预览模式：操作不会保存' }
   }
 
-  if (path === '/api/user/self') return ok(previewUser())
+  if (path === '/api/user/self') return ok(previewUser(isAdminPreview()))
+  if (path === '/api/option/') {
+    return ok([...optionEdits].map(([key, value]) => ({ key, value })))
+  }
   if (path === '/api/user/models') return ok(PREVIEW_MODELS)
   if (path === '/api/user/self/groups') {
     // The live site's groups (2026-11-23); none of them is the user's own.
@@ -202,12 +246,16 @@ function installAdapter() {
       config.headers.delete('Authorization')
       const response = await realAdapter(config)
       // Show the check-in and cache subsidy cards even when the live site has
-      // them off.
+      // them off, and use the preview's own seasonal theme and event schedule
+      // (see `optionEdits`) in place of the live site's.
       if (path === '/api/status') {
         patchJson(response, (body) => {
           if (body.data) {
             body.data.checkin_enabled = true
             body.data.cache_subsidy_enabled = true
+            const theme = optionEdits.get('MeowSeasonTheme')
+            if (theme !== undefined) body.data.meow_season_theme = theme
+            body.data.meow_event_schedule = optionEdits.get('MeowEventSchedule')
           }
         })
       }
@@ -248,7 +296,7 @@ function signInSampleUser() {
       access_token: 'meow-preview-token',
       token_type: 'Bearer',
       access_expires_at: t + 30 * 86400,
-      user: previewUser(),
+      user: previewUser(isAdminPreview()),
       session: {
         sid: 'meow-preview',
         current: true,

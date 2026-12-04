@@ -35,13 +35,14 @@ export const PREVIEW_MODELS = [
   'gemini-4-carbon',
 ]
 
-export function previewUser() {
+/** `admin` gives the sample user the super-admin role (100) instead of a regular one. */
+export function previewUser(admin = false) {
   return {
     id: 1001,
     username: 'meowfan',
     display_name: 'meowfan',
     email: 'meowfan@example.com',
-    role: 1,
+    role: admin ? 100 : 1,
     status: 1,
     group: 'default',
     quota: Math.round(128.5 * QUOTA_PER_USD),
