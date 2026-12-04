@@ -1190,3 +1190,336 @@ header:not(.fixed) a[href='/']:has(> div > img[alt]) > div:first-child > img {
     clip-path: none;
   }
 }
+
+/*
+ * Events entry in the console sidebar (features/events): while an event is
+ * running, a band of orange passes over the label, the gift icon gives a
+ * short wiggle and a "Live now" pill sits at the end of the row.
+ */
+.meow-event-label {
+  color: transparent;
+  background-image: linear-gradient(
+    100deg,
+    var(--sidebar-foreground) 0%,
+    var(--sidebar-foreground) 40%,
+    var(--meow-orange) 50%,
+    var(--sidebar-foreground) 60%,
+    var(--sidebar-foreground) 100%
+  );
+  background-size: 300% 100%;
+  background-position: 100% 0;
+  background-clip: text;
+  -webkit-background-clip: text;
+  font-weight: 700;
+  animation: meow-event-shimmer 3.6s ease-in-out infinite;
+}
+[data-active]:not([data-active='false']) > .meow-event-label {
+  color: inherit;
+  background-image: none;
+  animation: none;
+}
+@keyframes meow-event-shimmer {
+  0%,
+  35% {
+    background-position: 100% 0;
+  }
+  85%,
+  100% {
+    background-position: 0 0;
+  }
+}
+.meow-event-icon {
+  color: var(--meow-heading);
+  transform-origin: 50% 65%;
+  animation: meow-event-wiggle 3.6s ease-in-out infinite;
+}
+@keyframes meow-event-wiggle {
+  0%,
+  62%,
+  100% {
+    transform: rotate(0deg);
+  }
+  68% {
+    transform: rotate(-13deg);
+  }
+  76% {
+    transform: rotate(11deg);
+  }
+  84% {
+    transform: rotate(-7deg);
+  }
+  92% {
+    transform: rotate(4deg);
+  }
+}
+.meow-event-pill {
+  flex: none;
+  border-radius: 9999px;
+  background: var(--meow-orange);
+  padding: 0.125rem 0.5rem;
+  color: var(--meow-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+}
+/* Collapsed to icons: no label or pill, so the row itself is tinted. */
+[data-collapsible='icon'] .meow-event-live {
+  background: color-mix(in oklch, var(--meow-orange) 18%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .meow-event-label {
+    color: var(--meow-accent-text);
+    background-image: none;
+    animation: none;
+  }
+  .meow-event-icon {
+    animation: none;
+  }
+}
+
+/*
+ * Card pack picture on an event card (features/events/components/
+ * card-pack-art.tsx): a foil pouch with crimped ends and two knit bands.
+ */
+.meow-pack-art {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 104px;
+  height: 160px;
+  padding: 22px 0;
+  background:
+    linear-gradient(
+      100deg,
+      rgb(255 255 255 / 0%) 22%,
+      rgb(255 255 255 / 32%) 34%,
+      rgb(255 255 255 / 0%) 46%
+    ),
+    linear-gradient(180deg, #f5a55c 0%, #ee8a3c 42%, #d9701f 100%);
+  clip-path: polygon(
+    0 4px,
+    6.25% 0,
+    12.5% 4px,
+    18.75% 0,
+    25% 4px,
+    31.25% 0,
+    37.5% 4px,
+    43.75% 0,
+    50% 4px,
+    56.25% 0,
+    62.5% 4px,
+    68.75% 0,
+    75% 4px,
+    81.25% 0,
+    87.5% 4px,
+    93.75% 0,
+    100% 4px,
+    100% calc(100% - 4px),
+    93.75% 100%,
+    87.5% calc(100% - 4px),
+    81.25% 100%,
+    75% calc(100% - 4px),
+    68.75% 100%,
+    62.5% calc(100% - 4px),
+    56.25% 100%,
+    50% calc(100% - 4px),
+    43.75% 100%,
+    37.5% calc(100% - 4px),
+    31.25% 100%,
+    25% calc(100% - 4px),
+    18.75% 100%,
+    12.5% calc(100% - 4px),
+    6.25% 100%,
+    0 calc(100% - 4px)
+  );
+}
+.meow-pack-art-band {
+  width: 100%;
+  height: 14px;
+  background:
+    repeating-linear-gradient(
+        90deg,
+        #fff6e8 0,
+        #fff6e8 5px,
+        rgb(255 246 232 / 0%) 5px,
+        rgb(255 246 232 / 0%) 10px
+      )
+      center / 100% 2px no-repeat,
+    var(--meow-ink);
+}
+.meow-pack-art-tile {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 15px;
+  background: var(--meow-ink);
+}
+.meow-pack-art-tile > img {
+  width: 40px;
+  height: auto;
+}
+
+/*
+ * Christmas snow (components/meow-snow.tsx): flakes fall over the page and
+ * never take clicks. Each flake carries its own column, size, speed, drift
+ * and start point as inline custom properties. Transform only, so it stays
+ * on the compositor. Light theme: white vanishes on the cream page, so the
+ * flakes are an icy blue with a darker rim; every third flake is a snow
+ * crystal (an icon), which reads as snow at a glance. Dark theme: white.
+ */
+.meow-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  pointer-events: none;
+}
+.meow-snowflake {
+  position: absolute;
+  top: -12px;
+  left: var(--x);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 9999px;
+  background: #cfe4f5;
+  box-shadow:
+    0 0 0 1px rgb(84 134 176 / 62%),
+    0 1px 3px rgb(52 84 112 / 30%);
+  opacity: var(--o);
+  animation: meow-snow-fall var(--dur) linear var(--delay) infinite;
+  will-change: transform;
+}
+.meow-snowflake-crystal {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: #6fa5cf;
+  stroke-width: 2.2;
+}
+.dark .meow-snowflake {
+  background: rgb(255 255 255 / 92%);
+  box-shadow: none;
+}
+.dark .meow-snowflake-crystal {
+  background: none;
+  color: #e3f0fb;
+}
+/*
+ * The fall is a slow sway from side to side. A crystal also turns (--spin):
+ * the turn is written after the move in the same transform, so the flake
+ * spins on the spot. A separate `rotate` would be applied around where the
+ * flake started and swing its whole path into an arc.
+ */
+@keyframes meow-snow-fall {
+  0% {
+    transform: translate3d(0, -4vh, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(var(--drift), 23vh, 0)
+      rotate(calc(var(--spin, 0deg) * 0.25));
+  }
+  50% {
+    transform: translate3d(calc(var(--drift) * 0.2), 51vh, 0)
+      rotate(calc(var(--spin, 0deg) * 0.5));
+  }
+  75% {
+    transform: translate3d(calc(var(--drift) * -0.7), 78vh, 0)
+      rotate(calc(var(--spin, 0deg) * 0.75));
+  }
+  100% {
+    transform: translate3d(calc(var(--drift) * 0.1), 106vh, 0)
+      rotate(var(--spin, 0deg));
+  }
+}
+
+/*
+ * Christmas garland (components/meow-garland.tsx): one 220x44 tile repeated
+ * across the page. --s scales tile units to the drawn height, so the glows
+ * below stay on the bulbs at any size. ::before and ::after hold the glow of
+ * every other bulb and fade in turn, which reads as twinkling lights.
+ */
+.meow-garland {
+  --garland-h: 36px;
+  --s: calc(36 / 44);
+  position: absolute;
+  inset-inline: 0;
+  height: var(--garland-h);
+  pointer-events: none;
+  background: var(--garland) repeat-x left top / auto var(--garland-h);
+}
+.meow-garland-top {
+  top: 0;
+  z-index: -1;
+}
+/* Under the console header the first sidebar row is close: a size smaller. */
+.meow-garland-below {
+  --garland-h: 30px;
+  --s: calc(30 / 44);
+  top: 100%;
+}
+.meow-garland::before,
+.meow-garland::after {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat-x;
+  background-size: calc(220px * var(--s)) var(--garland-h);
+  content: '';
+  animation: meow-garland-twinkle 2.8s ease-in-out infinite;
+}
+.meow-garland::before {
+  background-image:
+    radial-gradient(
+      circle calc(11px * var(--s)) at calc(22px * var(--s))
+        calc(33.2px * var(--s)),
+      rgb(224 80 58 / 60%),
+      rgb(224 80 58 / 0%)
+    ),
+    radial-gradient(
+      circle calc(11px * var(--s)) at calc(154px * var(--s))
+        calc(27.2px * var(--s)),
+      rgb(255 236 180 / 75%),
+      rgb(255 236 180 / 0%)
+    );
+}
+.meow-garland::after {
+  background-image:
+    radial-gradient(
+      circle calc(11px * var(--s)) at calc(66px * var(--s))
+        calc(27.2px * var(--s)),
+      rgb(242 193 78 / 65%),
+      rgb(242 193 78 / 0%)
+    ),
+    radial-gradient(
+      circle calc(11px * var(--s)) at calc(198px * var(--s))
+        calc(33.2px * var(--s)),
+      rgb(111 177 214 / 65%),
+      rgb(111 177 214 / 0%)
+    );
+  animation-delay: -1.4s;
+}
+@keyframes meow-garland-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+@media (max-width: 640px) {
+  .meow-garland,
+  .meow-garland-below {
+    --garland-h: 26px;
+    --s: calc(26 / 44);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meow-garland::before,
+  .meow-garland::after {
+    animation: none;
+    opacity: 0.7;
+  }
+}

@@ -29,7 +29,9 @@ import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { CommunitySupportSection } from './community-support-section'
+import { EventScheduleSection } from './event-schedule-section'
 import { HomeHeroSection } from './home-hero-section'
+import { SeasonThemeSection } from './season-theme-section'
 
 const SITE_SECTIONS = [
   {
@@ -61,6 +63,20 @@ const SITE_SECTIONS = [
     titleKey: 'Home page visual',
     build: (settings: SiteSettings) => (
       <HomeHeroSection defaultValue={settings.HomeHeroVisual ?? ''} />
+    ),
+  },
+  {
+    id: 'season-theme',
+    titleKey: 'Seasonal theme',
+    build: (settings: SiteSettings) => (
+      <SeasonThemeSection defaultValue={settings.MeowSeasonTheme ?? ''} />
+    ),
+  },
+  {
+    id: 'event-schedule',
+    titleKey: 'Event schedule',
+    build: (settings: SiteSettings) => (
+      <EventScheduleSection defaultValue={settings.MeowEventSchedule ?? ''} />
     ),
   },
   {

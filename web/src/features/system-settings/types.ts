@@ -158,6 +158,8 @@ export type SiteSettings = {
   SidebarModulesAdmin: string
   HomeHeroVisual: string
   CommunitySupportQRCode: string
+  MeowSeasonTheme: string
+  MeowEventSchedule: string
 }
 
 export type AuthSettings = {

@@ -16,8 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useId } from 'react'
+
 import sleepingCatBody from '@/assets/meow/sleeping-cat-body.webp'
 import sleepingCatTail from '@/assets/meow/sleeping-cat-tail.webp'
+import { useMeowSeason } from '@/hooks/use-meow-season'
 import { cn } from '@/lib/utils'
 
 // Decorative MeowAPI artwork. Every piece is aria-hidden: the cat touches are
@@ -80,6 +83,106 @@ export function CatEyes(props: CatEyesProps) {
 }
 
 /**
+ * A Santa hat for the sleeping cat, drawn in the cat picture's own 450x283
+ * space so it scales with it. The noise filters roughen the edges and add
+ * strokes, to sit with the hand-drawn wool look of the cat. It pokes about 9%
+ * of the picture's height above its top edge.
+ */
+function SantaHat() {
+  const id = useId().replaceAll(':', '')
+  const felt = `meow-hat-felt-${id}`
+  const fluff = `meow-hat-fluff-${id}`
+
+  return (
+    <svg
+      viewBox='0 0 450 283'
+      className='absolute inset-0 size-full overflow-visible'
+    >
+      <defs>
+        <filter id={felt} x='-20%' y='-20%' width='140%' height='140%'>
+          <feTurbulence
+            type='fractalNoise'
+            baseFrequency='0.85'
+            numOctaves='2'
+            seed='4'
+            result='noise'
+          />
+          <feDisplacementMap
+            in='SourceGraphic'
+            in2='noise'
+            scale='2.2'
+            result='soft'
+          />
+          <feTurbulence
+            type='fractalNoise'
+            baseFrequency='0.05 0.9'
+            numOctaves='2'
+            seed='9'
+            result='fibre'
+          />
+          <feColorMatrix
+            in='fibre'
+            type='matrix'
+            values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 -0.2'
+            result='strokes'
+          />
+          <feComposite in='strokes' in2='soft' operator='in' result='shade' />
+          <feMerge>
+            <feMergeNode in='soft' />
+            <feMergeNode in='shade' />
+          </feMerge>
+        </filter>
+        <filter id={fluff} x='-30%' y='-30%' width='160%' height='160%'>
+          <feTurbulence
+            type='fractalNoise'
+            baseFrequency='0.7'
+            numOctaves='2'
+            seed='2'
+            result='noise'
+          />
+          <feDisplacementMap in='SourceGraphic' in2='noise' scale='4' />
+        </filter>
+      </defs>
+      {/* The logo head's ear tips (27,13) and (93,13) land on this cat's. */}
+      <g transform='translate(38 22) rotate(-7.1) scale(1.71) translate(-27 -13)'>
+        {/* Turned so the strokes run diagonally, like the cat's wool. */}
+        <g filter={`url(#${felt})`} transform='rotate(-62 60 20)'>
+          <path
+            transform='rotate(62 60 20)'
+            d='M40 26C42 8 52-8 66-9C76-9.5 84-6 90 2C84-1 78-1 73 2C77 9 79.5 17 80 26Z'
+            fill='#C8452F'
+          />
+        </g>
+        <g filter={`url(#${fluff})`}>
+          <g fill='#DCCDB2'>
+            <rect
+              x='36'
+              y='21.2'
+              width='48'
+              height='12'
+              rx='6'
+              transform='rotate(-4 60 27.2)'
+            />
+            <circle cx='91' cy='4.7' r='6.5' />
+          </g>
+          <g fill='#FBF3E4'>
+            <rect
+              x='36'
+              y='20'
+              width='48'
+              height='12'
+              rx='6'
+              transform='rotate(-4 60 26)'
+            />
+            <circle cx='91' cy='3.5' r='6.5' />
+          </g>
+        </g>
+      </g>
+    </svg>
+  )
+}
+
+/**
  * The calico cat asleep on a ledge, its tail hanging over the front edge
  * and swaying (styles in meow.css). Two hand-drawn layers: the tail sits
  * behind the body so its root stays hidden while it swings.
@@ -87,8 +190,12 @@ export function CatEyes(props: CatEyesProps) {
  * 150px wide by default (pass a width class to resize; the height follows).
  * The belly line is 34.4% of the height above the bottom, so to lay the cat
  * on an element use `absolute bottom-full translate-y-[34.4%]` inside it.
+ *
+ * During the Christmas season the cat wears a Santa hat.
  */
 export function SleepingCat(props: ArtProps) {
+  const season = useMeowSeason()
+
   return (
     <span
       aria-hidden='true'
@@ -111,6 +218,7 @@ export function SleepingCat(props: ArtProps) {
         draggable={false}
         className='relative block h-auto w-full'
       />
+      {season === 'christmas' && <SantaHat />}
     </span>
   )
 }
