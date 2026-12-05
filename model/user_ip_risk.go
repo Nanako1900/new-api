@@ -1012,6 +1012,9 @@ func BatchDisableUsers(operatorID, operatorRole int, userIDs []int, remark strin
 			if err := tx.Model(&User{}).Where("id = ?", target.Id).Updates(updates).Error; err != nil {
 				return err
 			}
+			if err := revokePendingBonusGrantsWithTx(tx, target.Id); err != nil {
+				return err
+			}
 			newlyDisabled = true
 			return nil
 		})

@@ -242,7 +242,9 @@ func writeRegistrationError(c *gin.Context, err error) bool {
 		common.ApiErrorT(c, "Email verification expired or is invalid. Please verify your email again.")
 	case errors.Is(err, model.ErrEmailAlreadyTaken):
 		common.ApiErrorT(c, "Email address is already in use")
-	case errors.Is(err, service.ErrAccountEmailInvalid), errors.Is(err, service.ErrAccountEmailRestricted),
+	case errors.Is(err, model.ErrCustomDomainRegisterLimit):
+		common.ApiError(c, err)
+	case errors.Is(err, service.ErrAccountEmailInvalid), errors.Is(err, service.ErrAccountEmailRestricted), errors.Is(err, service.ErrAccountEmailDisposable),
 		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit):
 		writeSecurityOperationError(c, err)
 	default:

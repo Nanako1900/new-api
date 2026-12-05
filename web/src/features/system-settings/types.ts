@@ -282,7 +282,6 @@ export type ModelSettings = {
 export type BillingSettings = {
   QuotaForNewUser: number
   QuotaForInviter: number
-  QuotaForInvitee: number
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.trust_quota_usd': number
@@ -385,6 +384,20 @@ export type BillingSettings = {
   'checkin_setting.max_quota': number
   'checkin_setting.leaderboard_enabled': boolean
   'checkin_setting.leaderboard_mask_name': boolean
+  'bonus_risk_setting.enabled': boolean
+  'bonus_risk_setting.signup_bonus_quota': number
+  'bonus_risk_setting.high_trust_bonus_quota': number
+  'bonus_risk_setting.post_reply_bonus_quota': number
+  'bonus_risk_setting.join_group_bonus_quota': number
+  'bonus_risk_setting.linuxdo_min_trust_level_for_bonus': number
+  'bonus_risk_setting.first_paid_unlock_threshold_cny': number
+  'bonus_risk_setting.pending_unlock_expire_days': number
+  'bonus_risk_setting.high_pressure_mode': boolean
+  'bonus_risk_setting.subnet_signup_bonus_limit_7d': number
+  'bonus_risk_setting.block_disposable_email': boolean
+  'bonus_risk_setting.custom_domain_daily_register_limit': number
+  'bonus_risk_setting.trusted_email_domains': string[]
+  'bonus_risk_setting.disposable_email_domains': string[]
 }
 
 export type OperationsSettings = {

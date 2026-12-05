@@ -49,6 +49,10 @@ func RegisterEmailStart(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
+	if err := model.CheckCustomDomainRegistrationLimitWithTx(model.DB, email); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if !middleware.AllowEmailVerificationAddress(c, email) {
 		common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Please wait before requesting another verification code."))
 		return

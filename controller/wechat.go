@@ -84,12 +84,25 @@ func WeChatAuth(c *gin.Context) {
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
-			user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
+			if c != nil && c.Request != nil {
+				user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
+			}
 
-			if err := model.UserCreationTransaction(func(tx *gorm.DB) error { return user.InsertWithGeneratedUsername(tx, 0, "wechat_") }); err != nil {
+			var bonusSummary *model.BonusMutationSummary
+			if err := model.UserCreationTransaction(func(tx *gorm.DB) error {
+				if err := user.InsertWithGeneratedUsername(tx, 0, "wechat_"); err != nil {
+					return err
+				}
+				var err error
+				bonusSummary, err = model.EvaluateAndGrantSignupBonusesTx(tx, &user, model.SignupBonusContext{
+					Source: model.BonusSourceSignup,
+				})
+				return err
+			}); err != nil {
 				common.ApiError(c, err)
 				return
 			}
+			model.FinalizeBonusMutation(user.Id, bonusSummary, "wechat signup bonus")
 			user.FinishInsert(0)
 		} else {
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
@@ -147,7 +160,11 @@ func WeChatBind(c *gin.Context) {
 	}
 	// 只更新绑定列，避免完整用户快照覆盖并发的封禁、降权或分组变更。
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.UpdateUserBindColumnForSessionWithTx(tx, identity, "wechat_id", wechatId)
+		if err := model.UpdateUserBindColumnForSessionWithTx(tx, identity, "wechat_id", wechatId); err != nil {
+			return err
+		}
+		_, err := model.SyncUserGrantedBenefitClaimsTx(tx, identity.UserID)
+		return err
 	}); err != nil {
 		writeSecurityOperationError(c, err)
 		return

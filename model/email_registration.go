@@ -105,11 +105,15 @@ func CompleteEmailRegistration(token, email string, user *User, inviterId int, d
 	if token == "" || email == "" || email != NormalizeEmail(email) {
 		return ErrEmailRegistrationInvalid
 	}
-	return UserCreationTransaction(func(tx *gorm.DB) error {
+	var bonusSummary *BonusMutationSummary
+	err := UserCreationTransaction(func(tx *gorm.DB) error {
 		// Acquire ownership protection before the first consistent read. Under
 		// MySQL REPEATABLE READ, a snapshot created before this lock could hide
 		// an address claimed by a concurrent transaction while we were waiting.
 		if err := lockNormalizedEmail(tx, email); err != nil {
+			return err
+		}
+		if err := CheckCustomDomainRegistrationLimitWithTx(tx, email); err != nil {
 			return err
 		}
 		flow, state, err := lockEmailRegistrationWithTx(tx, token)
@@ -123,6 +127,12 @@ func CompleteEmailRegistration(token, email string, user *User, inviterId int, d
 		if err := user.InsertWithTx(tx, inviterId); err != nil {
 			return err
 		}
+		bonusSummary, err = EvaluateAndGrantSignupBonusesTx(tx, user, SignupBonusContext{
+			Source: BonusSourceSignup,
+		})
+		if err != nil {
+			return err
+		}
 		if defaultToken != nil {
 			defaultToken.UserId = user.Id
 			if err := tx.Create(defaultToken).Error; err != nil {
@@ -131,6 +141,11 @@ func CompleteEmailRegistration(token, email string, user *User, inviterId int, d
 		}
 		return tx.Model(flow).Update("consumed_at", time.Now()).Error
 	})
+	if err != nil {
+		return err
+	}
+	FinalizeBonusMutation(user.Id, bonusSummary, "email signup bonus")
+	return nil
 }
 
 func lockEmailRegistrationWithTx(tx *gorm.DB, token string) (*AuthFlow, *EmailRegistrationState, error) {

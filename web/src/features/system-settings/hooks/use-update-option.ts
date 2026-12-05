@@ -85,6 +85,10 @@ export function useUpdateOption() {
           queryClient.invalidateQueries({ queryKey: ['checkin-leaderboard'] })
         }
 
+        if (variables.key.startsWith('bonus_risk_setting.')) {
+          queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
+        }
+
         toast.success(i18next.t('Setting updated successfully'))
       } else {
         handleServerError(data, i18next.t('Failed to update setting'))

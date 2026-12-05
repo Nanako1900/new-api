@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { parseCurrencyDisplayType } from '@/lib/currency'
 
+import { BonusRiskSettingsSection } from '../general/bonus-risk-settings-section'
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
@@ -62,7 +63,6 @@ const BILLING_SECTIONS = [
         defaultValues={{
           QuotaForNewUser: settings.QuotaForNewUser,
           QuotaForInviter: settings.QuotaForInviter,
-          QuotaForInvitee: settings.QuotaForInvitee,
           TopUpLink: settings.TopUpLink,
           quota_setting: {
             trust_quota_usd: settings['quota_setting.trust_quota_usd'],
@@ -76,6 +76,41 @@ const BILLING_SECTIONS = [
           (settings['payment_setting.compliance_confirmed'] ?? false) &&
           settings['payment_setting.compliance_terms_version'] === 'v1'
         }
+      />
+    ),
+  },
+  {
+    id: 'bonus-risk',
+    titleKey: 'Bonus & Risk Control',
+    build: (settings: BillingSettings) => (
+      <BonusRiskSettingsSection
+        defaultValues={{
+          enabled: settings['bonus_risk_setting.enabled'],
+          signupBonusQuota: settings['bonus_risk_setting.signup_bonus_quota'],
+          highTrustBonusQuota:
+            settings['bonus_risk_setting.high_trust_bonus_quota'],
+          postReplyBonusQuota:
+            settings['bonus_risk_setting.post_reply_bonus_quota'],
+          joinGroupBonusQuota:
+            settings['bonus_risk_setting.join_group_bonus_quota'],
+          linuxdoMinTrustLevel:
+            settings['bonus_risk_setting.linuxdo_min_trust_level_for_bonus'],
+          firstPaidUnlockThresholdCNY:
+            settings['bonus_risk_setting.first_paid_unlock_threshold_cny'],
+          pendingUnlockExpireDays:
+            settings['bonus_risk_setting.pending_unlock_expire_days'],
+          highPressureMode: settings['bonus_risk_setting.high_pressure_mode'],
+          subnetSignupBonusLimit7d:
+            settings['bonus_risk_setting.subnet_signup_bonus_limit_7d'],
+          blockDisposableEmail:
+            settings['bonus_risk_setting.block_disposable_email'],
+          customDomainDailyRegisterLimit:
+            settings['bonus_risk_setting.custom_domain_daily_register_limit'],
+          trustedEmailDomains:
+            settings['bonus_risk_setting.trusted_email_domains'],
+          disposableEmailDomains:
+            settings['bonus_risk_setting.disposable_email_domains'],
+        }}
       />
     ),
   },

@@ -340,3 +340,42 @@ export interface CompleteOrderRequest {
   payment?: { amount: string; currency: string }
   trade_no: string
 }
+
+export type BonusBenefitType =
+  | 'signup_bonus'
+  | 'high_trust_bonus'
+  | 'post_reply'
+  | 'join_group'
+
+export type BonusGrantStatus =
+  | 'not_claimed'
+  | 'pending_unlock'
+  | 'granted'
+  | 'expired'
+  | 'revoked'
+  | 'skipped_claimed'
+
+export interface UserBonusBucketView {
+  benefit_type: BonusBenefitType
+  configured_quota: number
+  quota: number
+  status: BonusGrantStatus
+  unlock_trigger?: string
+  unlock_expires_at?: number
+  granted_at?: number
+}
+
+export interface UserBonusOverview {
+  enabled: boolean
+  trust_tier: 1 | 2 | 3
+  has_linuxdo: boolean
+  linuxdo_trust_level: number
+  linuxdo_min_trust_level: number
+  real_paid_cny: number
+  unlock_threshold_cny: number
+  pending_total_quota: number
+  granted_total_quota: number
+  grants: UserBonusBucketView[]
+}
+
+export type UserBonusOverviewResponse = ApiResponse<UserBonusOverview>

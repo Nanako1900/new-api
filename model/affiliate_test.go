@@ -93,7 +93,7 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.AutoMigrate(&User{}))
 				}
 				for range 2 {
-					require.NoError(t, db.AutoMigrate(&TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}))
 				}
 				if upgrade {
 					var user User
