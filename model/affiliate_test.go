@@ -93,7 +93,7 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.AutoMigrate(&User{}))
 				}
 				for range 2 {
-					require.NoError(t, db.AutoMigrate(&TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}))
 				}
 				if upgrade {
 					var user User
@@ -123,6 +123,7 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 				t.Run("concurrent duplicate callback", testAffiliateConcurrentCallback)
 				t.Run("ledger rollback and eligibility", testAffiliateAccountingBoundaries)
 				t.Run("competing payouts", testAffiliateConcurrentPayout)
+				t.Run("retroactive inviter bind", testAffiliateRetroactiveBind)
 				t.Run("deleted inviter", testAffiliateDeletedInviter)
 				t.Run("duplicate payout after concurrent commit", testAffiliatePayoutConcurrentRetry)
 				t.Run("invitee recharge reporting", testAffiliateInviteeReporting)
@@ -559,4 +560,197 @@ func testAffiliateGBPRecharge(t *testing.T) {
 	bad := TopUp{UserId: 101, Amount: 100, Money: 1, TradeNo: "gbp-no-fx", PaymentProvider: PaymentProviderStripe, AffiliateCurrency: "GBP"}
 	require.ErrorIs(t, bad.Insert(), ErrAffiliatePayment)
 	assert.Nil(t, GetTopUpByTradeNo(bad.TradeNo))
+}
+
+func testAffiliateRetroactiveBind(t *testing.T) {
+	origInviteeQuota, origInviterQuota := common.QuotaForInvitee, common.QuotaForInviter
+	payment := operation_setting.GetPaymentSetting()
+	origPayment := *payment
+	t.Cleanup(func() {
+		common.QuotaForInvitee = origInviteeQuota
+		common.QuotaForInviter = origInviterQuota
+		*payment = origPayment
+	})
+
+	now := common.GetTimestamp()
+	seedUsers := []User{
+		{Id: 800, Username: "inviter_active", DisplayName: "Alice", AffCode: "Al20", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 7200},
+		{Id: 801, Username: "inviter_disabled", DisplayName: "Disabled", AffCode: "Ds21", Role: common.RoleCommonUser, Status: common.UserStatusDisabled, CreatedAt: now - 7200},
+		{Id: 802, Username: "fresh_user", DisplayName: "Bob", AffCode: "Bo22", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 3600},
+		{Id: 803, Username: "expired_user", DisplayName: "Old", AffCode: "Ol23", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - InviterBindWindowSeconds - 10},
+		{Id: 804, Username: "legacy_zero_ts", DisplayName: "LegacyZero", AffCode: "Lz24", Role: common.RoleCommonUser, Status: common.UserStatusEnabled},
+		{Id: 805, Username: "admin_cleared", DisplayName: "Cleared", AffCode: "Cl25", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, InviterId: 800, CreatedAt: now - 1800},
+		{Id: 806, Username: "rate_only_edited", DisplayName: "RateOnly", AffCode: "Ro26", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 1800},
+		{Id: 807, Username: "cycle_root", DisplayName: "CycleRoot", AffCode: "Cr27", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 1800},
+		{Id: 808, Username: "cycle_child", DisplayName: "CycleChild", AffCode: "Cc28", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, InviterId: 807, CreatedAt: now - 1200},
+		{Id: 809, Username: "overflow_user", DisplayName: "Overflow", AffCode: "Ov29", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: common.MaxWalletQuota - 10, CreatedAt: now - 600},
+		{Id: 810, Username: "race_same_user", DisplayName: "RaceSame", AffCode: "Rs30", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 600},
+		{Id: 811, Username: "race_alt_inviter", DisplayName: "AltInviter", AffCode: "Ai31", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 7200},
+		{Id: 812, Username: "race_mutual_a", DisplayName: "MutualA", AffCode: "Ma32", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 600},
+		{Id: 813, Username: "race_mutual_b", DisplayName: "MutualB", AffCode: "Mb33", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, CreatedAt: now - 600},
+	}
+	for i := range seedUsers {
+		require.NoError(t, DB.Create(&seedUsers[i]).Error)
+	}
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 804).Update("created_at", 0).Error)
+
+	require.NoError(t, SetAffiliateSettings(800, 0, 1000, 1, common.RoleRootUser))
+	require.NoError(t, SetAffiliateSettings(806, 0, 500, 1, common.RoleRootUser))
+	require.NoError(t, SetAffiliateSettings(805, 0, 0, 1, common.RoleRootUser))
+
+	freshSummary, err := GetAffiliateSummary(802)
+	require.NoError(t, err)
+	assert.True(t, freshSummary.CanBindInviter)
+	assert.Equal(t, seedUsers[2].CreatedAt+InviterBindWindowSeconds, freshSummary.InviterBindDeadline)
+	assert.Positive(t, freshSummary.InviterBindRemainingSeconds)
+
+	expiredSummary, err := GetAffiliateSummary(803)
+	require.NoError(t, err)
+	assert.False(t, expiredSummary.CanBindInviter)
+	assert.Zero(t, expiredSummary.InviterBindDeadline)
+
+	legacySummary, err := GetAffiliateSummary(804)
+	require.NoError(t, err)
+	assert.False(t, legacySummary.CanBindInviter)
+
+	clearedSummary, err := GetAffiliateSummary(805)
+	require.NoError(t, err)
+	assert.False(t, clearedSummary.CanBindInviter)
+
+	rateOnlySummary, err := GetAffiliateSummary(806)
+	require.NoError(t, err)
+	assert.True(t, rateOnlySummary.CanBindInviter)
+
+	_, err = BindInviterByAffCode(802, "   ")
+	require.ErrorIs(t, err, ErrAffiliateInvalidCode)
+	_, err = BindInviterByAffCode(802, "123456789012345678901234567890123")
+	require.ErrorIs(t, err, ErrAffiliateInvalidCode)
+	_, err = BindInviterByAffCode(802, "NOPE")
+	require.ErrorIs(t, err, ErrAffiliateCodeNotFound)
+	_, err = BindInviterByAffCode(802, "Ds21")
+	require.ErrorIs(t, err, ErrAffiliateCodeNotFound)
+	_, err = BindInviterByAffCode(802, "al20")
+	require.ErrorIs(t, err, ErrAffiliateCodeNotFound)
+	_, err = BindInviterByAffCode(802, "Bo22")
+	require.ErrorIs(t, err, ErrAffiliateSelfInvite)
+	_, err = BindInviterByAffCode(807, "Cc28")
+	require.ErrorIs(t, err, ErrAffiliateCycle)
+	_, err = BindInviterByAffCode(803, "Al20")
+	require.ErrorIs(t, err, ErrAffiliateBindExpired)
+	_, err = BindInviterByAffCode(804, "Al20")
+	require.ErrorIs(t, err, ErrAffiliateBindExpired)
+	_, err = BindInviterByAffCode(805, "Al20")
+	require.ErrorIs(t, err, ErrAffiliateAlreadyBound)
+
+	preBindOrder := TopUp{UserId: 802, Amount: 1, Money: 10, TradeNo: "pre-bind-topup", PaymentProvider: PaymentProviderEpay, PaymentMethod: PaymentProviderEpay, Status: common.TopUpStatusPending, AffiliateCurrency: "CNY"}
+	require.NoError(t, preBindOrder.Insert())
+	assert.False(t, GetTopUpByTradeNo(preBindOrder.TradeNo).AffiliateEligible)
+
+	common.QuotaForInvitee = 500
+	common.QuotaForInviter = 300
+	res, err := BindInviterByAffCode(802, " Al20 ")
+	require.NoError(t, err)
+	assert.Equal(t, 800, res.InviterID)
+	assert.Equal(t, "Alice", res.InviterName)
+	assert.Equal(t, 500, res.InviteeBonusQuota)
+
+	var bob, alice User
+	require.NoError(t, DB.First(&bob, 802).Error)
+	require.NoError(t, DB.First(&alice, 800).Error)
+	assert.Equal(t, 800, bob.InviterId)
+	assert.Equal(t, 500, bob.Quota)
+	assert.Equal(t, 1, alice.AffCount)
+	assert.Equal(t, 300, alice.AffQuota)
+	assert.Equal(t, 300, alice.AffHistoryQuota)
+
+	var change AffiliateChange
+	require.NoError(t, DB.Where("user_id = ? AND operator_id = ?", 802, 802).First(&change).Error)
+	assert.Equal(t, 0, change.OldInviter)
+	assert.Equal(t, 800, change.NewInviter)
+
+	boundSummary, err := GetAffiliateSummary(802)
+	require.NoError(t, err)
+	assert.False(t, boundSummary.CanBindInviter)
+	assert.Equal(t, 800, boundSummary.InviterID)
+	assert.Equal(t, "Alice", boundSummary.InviterName)
+
+	_, err = BindInviterByAffCode(802, "Ai31")
+	require.ErrorIs(t, err, ErrAffiliateAlreadyBound)
+
+	postBindOrder := TopUp{UserId: 802, Amount: 1, Money: 10, TradeNo: "post-bind-topup", PaymentProvider: PaymentProviderEpay, PaymentMethod: PaymentProviderEpay, Status: common.TopUpStatusPending, AffiliateCurrency: "CNY"}
+	require.NoError(t, postBindOrder.Insert())
+	assert.True(t, GetTopUpByTradeNo(postBindOrder.TradeNo).AffiliateEligible)
+
+	_, err = BindInviterByAffCode(809, "Al20")
+	require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	var overflowUser User
+	require.NoError(t, DB.First(&overflowUser, 809).Error)
+	assert.Zero(t, overflowUser.InviterId)
+
+	common.QuotaForInvitee = 0
+	common.QuotaForInviter = 0
+	res, err = BindInviterByAffCode(806, "Al20")
+	require.NoError(t, err)
+	assert.Zero(t, res.InviteeBonusQuota)
+	require.NoError(t, DB.First(&alice, 800).Error)
+	assert.Equal(t, 2, alice.AffCount)
+	assert.Equal(t, 300, alice.AffQuota)
+
+	common.QuotaForInvitee = 200
+	common.QuotaForInviter = 100
+	startSame := make(chan struct{})
+	sameOutcomes := make(chan error, 2)
+	var wgSame sync.WaitGroup
+	for _, code := range []string{"Al20", "Ai31"} {
+		wgSame.Go(func() {
+			<-startSame
+			_, bindErr := BindInviterByAffCode(810, code)
+			sameOutcomes <- bindErr
+		})
+	}
+	close(startSame)
+	wgSame.Wait()
+	close(sameOutcomes)
+	sameSuccesses := 0
+	for bindErr := range sameOutcomes {
+		if bindErr == nil {
+			sameSuccesses++
+			continue
+		}
+		require.ErrorIs(t, bindErr, ErrAffiliateAlreadyBound)
+	}
+	assert.Equal(t, 1, sameSuccesses)
+	var raceSame User
+	require.NoError(t, DB.First(&raceSame, 810).Error)
+	assert.Equal(t, 200, raceSame.Quota)
+
+	startMutual := make(chan struct{})
+	mutualOutcomes := make(chan error, 2)
+	var wgMutual sync.WaitGroup
+	wgMutual.Go(func() {
+		<-startMutual
+		_, bindErr := BindInviterByAffCode(812, "Mb33")
+		mutualOutcomes <- bindErr
+	})
+	wgMutual.Go(func() {
+		<-startMutual
+		_, bindErr := BindInviterByAffCode(813, "Ma32")
+		mutualOutcomes <- bindErr
+	})
+	close(startMutual)
+	wgMutual.Wait()
+	close(mutualOutcomes)
+	mutualSuccesses := 0
+	for bindErr := range mutualOutcomes {
+		if bindErr == nil {
+			mutualSuccesses++
+			continue
+		}
+		require.ErrorIs(t, bindErr, ErrAffiliateCycle)
+	}
+	assert.Equal(t, 1, mutualSuccesses)
+	var mutA, mutB User
+	require.NoError(t, DB.First(&mutA, 812).Error)
+	require.NoError(t, DB.First(&mutB, 813).Error)
+	assert.False(t, mutA.InviterId == 813 && mutB.InviterId == 812, "mutual cycle must never occur")
 }

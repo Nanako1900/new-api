@@ -28,11 +28,17 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getAffiliate } from '../api'
+import type { BindInviterResult } from '../types'
 import { AffiliateHistory } from './affiliate-history'
 import { AffiliateInvitees } from './affiliate-invitees'
 import { AffiliateOverview } from './affiliate-overview'
+import { BindInviterSection } from './bind-inviter-section'
 
-export function AffiliateCard() {
+interface AffiliateCardProps {
+  onInviterBound?: (result: BindInviterResult) => void | Promise<void>
+}
+
+export function AffiliateCard(props: AffiliateCardProps) {
   const { t } = useTranslation()
   const accountId = useAuthStore((state) => state.auth.user?.id)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -58,7 +64,18 @@ export function AffiliateCard() {
       <CardContent className='space-y-6'>
         {query.isPending && <LoadingState />}
         {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
-        {query.data && <AffiliateOverview summary={query.data} />}
+        {query.data && (
+          <>
+            <BindInviterSection
+              inviterId={query.data.inviter_id}
+              inviterName={query.data.inviter_name}
+              canBind={query.data.can_bind_inviter}
+              remainingSeconds={query.data.inviter_bind_remaining_seconds}
+              onBound={props.onInviterBound}
+            />
+            <AffiliateOverview summary={query.data} />
+          </>
+        )}
         <section className='space-y-3'>
           <h3 className='text-sm font-semibold'>{t('Invited users')}</h3>
           <AffiliateInvitees key={accountId} />

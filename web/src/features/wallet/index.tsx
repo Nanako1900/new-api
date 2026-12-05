@@ -330,7 +330,7 @@ export function Wallet(props: WalletProps) {
               />
             </div>
 
-            <AffiliateCard />
+            <AffiliateCard onInviterBound={fetchUser} />
             <AffiliateRewardsCard
               user={user}
               affiliateLink={affiliateLink}

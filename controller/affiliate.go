@@ -47,6 +47,34 @@ func GetAffiliate(c *gin.Context) {
 	common.ApiSuccess(c, summary)
 }
 
+type bindInviterRequest struct {
+	AffCode string `json:"aff_code"`
+}
+
+func BindInviter(c *gin.Context) {
+	var req bindInviterRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorT(c, "Invalid invitation code")
+		return
+	}
+	result, err := model.BindInviterByAffCode(c.GetInt("id"), req.AffCode)
+	if err != nil {
+		var message *common.Message
+		if errors.As(err, &message) {
+			common.ApiError(c, err)
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiErrorT(c, "Invalid or unavailable invitation code")
+			return
+		}
+		common.SysLog(common.LogText("failed to bind inviter for user %d: %v", c.GetInt("id"), err))
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
+	common.ApiSuccessT(c, "Invitation code bound successfully", result)
+}
+
 func GetAffiliateHistory(c *gin.Context) {
 	id, ok := affiliateTarget(c)
 	if !ok {

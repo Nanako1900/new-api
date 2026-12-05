@@ -18,12 +18,27 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
+import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { SignUp } from '@/features/auth/sign-up'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/(auth)/sign-up')({
   component: SignUp,
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
+    let searchStr = ''
+    if (
+      typeof location.searchStr === 'string' &&
+      location.searchStr.length > 0
+    ) {
+      searchStr = location.searchStr
+    } else if (typeof window !== 'undefined') {
+      searchStr = window.location.search
+    }
+    const aff = new URLSearchParams(searchStr).get('aff')?.trim()
+    if (aff) {
+      saveAffiliateCode(aff)
+    }
+
     const { auth } = useAuthStore.getState()
 
     // 如果已经有用户信息，说明已登录，注册页对其无意义，跳转到 dashboard
