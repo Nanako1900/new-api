@@ -85,6 +85,7 @@ var accessTokenExemptRoutes = []string{
 	// or the monitor refresh cookie); dashboard credentials never apply.
 	"OPTIONS /api/monitor/*path",
 	"POST /api/monitor/auth/token",
+	"POST /api/monitor/auth/exchange",
 	"POST /api/monitor/auth/refresh",
 	"POST /api/monitor/auth/logout",
 	"GET /api/monitor/self",

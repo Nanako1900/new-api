@@ -25,6 +25,13 @@ type monitorTokenRequest struct {
 	RedirectURI  string `json:"redirect_uri"`
 }
 
+type monitorExchangeRequest struct {
+	Code         string `json:"code"`
+	CodeVerifier string `json:"code_verifier"`
+	RedirectURI  string `json:"redirect_uri"`
+	ClientSecret string `json:"client_secret"`
+}
+
 // MonitorAuthorize issues a monitor console authorization code for the
 // caller's dashboard browser session. Access tokens cannot call it.
 func MonitorAuthorize(c *gin.Context) {
@@ -78,6 +85,60 @@ func MonitorToken(c *gin.Context) {
 		map[string]any{"method": service.MonitorLoginMethod},
 		model.AuditOther{LoginMethod: service.MonitorLoginMethod, UserAgent: c.Request.UserAgent()}, c)
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": monitorBundleData(bundle, user)})
+}
+
+// MonitorExchange redeems an authorization code server-to-server using
+// MONITOR_CLIENT_SECRET + PKCE verification. It returns the verified user
+// profile including exact numeric role & role_name without requiring a
+// SameSite browser cookie or modifying monitor console sessions.
+func MonitorExchange(c *gin.Context) {
+	setAuthNoStore(c)
+	var req monitorExchangeRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeMonitorError(c, errMonitorRequestInvalid)
+		return
+	}
+	clientSecret := strings.TrimSpace(req.ClientSecret)
+	if clientSecret == "" {
+		clientSecret = strings.TrimSpace(c.GetHeader("X-Monitor-Client-Secret"))
+	}
+	res, err := service.ExchangeMonitorCodeConfidential(req.Code, req.CodeVerifier, req.RedirectURI, clientSecret)
+	if err != nil {
+		writeMonitorError(c, err)
+		return
+	}
+	user, err := model.GetSelfUserById(res.UserID)
+	if err != nil {
+		writeMonitorError(c, err)
+		return
+	}
+	model.RecordLoginLog(user.Id, user.Role, user.Username, "Logged in successfully via "+service.MonitorConfidentialLoginMethod, c.ClientIP(), "login",
+		map[string]any{"method": service.MonitorConfidentialLoginMethod},
+		model.AuditOther{LoginMethod: service.MonitorConfidentialLoginMethod, UserAgent: c.Request.UserAgent()}, c)
+	userData := monitorUserData(user)
+	userData["role"] = user.Role
+	userData["role_name"] = monitorRoleName(user.Role)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"user":                      userData,
+			"parent_session_expires_at": res.ParentSessionExpiresAt,
+		},
+	})
+}
+
+func monitorRoleName(role int) string {
+	switch {
+	case role >= common.RoleRootUser:
+		return "root"
+	case role >= common.RoleAdminUser:
+		return "admin"
+	case role >= common.RoleCommonUser:
+		return "common"
+	default:
+		return "guest"
+	}
 }
 
 // MonitorRefresh rotates the monitor refresh cookie and returns a new access token.
@@ -229,6 +290,8 @@ func writeMonitorError(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "MONITOR_GRANT_INVALID"
 	case errors.Is(err, service.ErrMonitorSessionInvalid):
 		status, code = http.StatusUnauthorized, "MONITOR_SESSION_INVALID"
+	case errors.Is(err, service.ErrMonitorClientAuthInvalid):
+		status, code = http.StatusUnauthorized, "MONITOR_AUTH_INVALID"
 	case errors.Is(err, service.ErrMonitorRefreshRace):
 		status, code = http.StatusConflict, "MONITOR_REFRESH_RACE"
 	case errors.Is(err, service.ErrMonitorIssuanceLimit):

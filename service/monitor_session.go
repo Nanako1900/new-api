@@ -27,9 +27,10 @@ const (
 	MonitorRefreshCookieName = "new_api_monitor_refresh"
 	// MonitorBindingCookieName carries a digest of the code the browser just
 	// requested, so only that browser can redeem it.
-	MonitorBindingCookieName = "new_api_monitor_txn"
-	MonitorLoginMethod       = "monitor_sso"
-	MonitorCodeTTL           = 60 * time.Second
+	MonitorBindingCookieName       = "new_api_monitor_txn"
+	MonitorLoginMethod             = "monitor_sso"
+	MonitorConfidentialLoginMethod = "monitor_sso_confidential"
+	MonitorCodeTTL                 = 60 * time.Second
 	// MonitorSessionIdleTimeout ends a monitor session that was not refreshed
 	// for this long; an open console refreshes every 15 minutes.
 	MonitorSessionIdleTimeout = 24 * time.Hour
@@ -47,6 +48,7 @@ var (
 	ErrMonitorSessionInvalid     = errors.New("monitor session is invalid")
 	ErrMonitorRefreshRace        = errors.New("monitor session refresh is already in progress")
 	ErrMonitorIssuanceLimit      = errors.New("monitor session issuance limit reached")
+	ErrMonitorClientAuthInvalid  = errors.New("monitor client secret is invalid")
 
 	// A PKCE S256 challenge is base64url(SHA-256) without padding: 43 chars.
 	pkceChallengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -188,6 +190,62 @@ func ExchangeMonitorCode(code, verifier, redirectURI, binding, ip, userAgent str
 		return nil, fmt.Errorf("%w: code replayed", ErrMonitorGrantInvalid)
 	}
 	return issueMonitorBundle(session, session.SID+"."+refreshSecret)
+}
+
+// MonitorConfidentialExchangeResult holds the verified identity from a
+// server-to-server confidential code exchange.
+type MonitorConfidentialExchangeResult struct {
+	UserID                 int
+	ParentSessionExpiresAt int64
+}
+
+// ExchangeMonitorCodeConfidential redeems an authorization code on behalf of a
+// trusted backend service (authenticated by MONITOR_CLIENT_SECRET) plus PKCE
+// verification. Unlike ExchangeMonitorCode it does not require the SameSite
+// browser binding cookie and does not revoke or create monitor child sessions,
+// allowing cross-site companion consoles (e.g. a finance platform on another
+// domain) to authenticate users cleanly without disturbing the monitor console.
+func ExchangeMonitorCodeConfidential(code, verifier, redirectURI, clientSecret string) (*MonitorConfidentialExchangeResult, error) {
+	if !common.MonitorSSOEnabled || common.MonitorClientSecret == "" {
+		return nil, ErrMonitorDisabled
+	}
+	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(clientSecret)), []byte(common.MonitorClientSecret)) != 1 {
+		return nil, ErrMonitorClientAuthInvalid
+	}
+	code = strings.TrimSpace(code)
+	if code == "" || redirectURI == "" || !pkceVerifierPattern.MatchString(verifier) {
+		return nil, fmt.Errorf("%w: malformed request", ErrMonitorGrantInvalid)
+	}
+	flow, err := model.ConsumeAuthFlow(code, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeMonitorCode})
+	if err != nil {
+		if errors.Is(err, model.ErrAuthFlowConsumed) {
+			handleMonitorCodeReplay(code)
+			return nil, fmt.Errorf("%w: code replayed", ErrMonitorGrantInvalid)
+		}
+		if errors.Is(err, model.ErrAuthFlowInvalid) || errors.Is(err, model.ErrAuthFlowExpired) {
+			return nil, fmt.Errorf("%w: unknown or expired code", ErrMonitorGrantInvalid)
+		}
+		return nil, err
+	}
+	var payload monitorCodePayload
+	if err := common.UnmarshalJsonStr(flow.Payload, &payload); err != nil {
+		return nil, fmt.Errorf("%w: unreadable code", ErrMonitorGrantInvalid)
+	}
+	challenge := sha256.Sum256([]byte(verifier))
+	if subtle.ConstantTimeCompare([]byte(payload.RedirectURI), []byte(redirectURI)) != 1 || !slices.Contains(common.MonitorRedirectURIs, redirectURI) {
+		return nil, fmt.Errorf("%w: redirect uri mismatch", ErrMonitorGrantInvalid)
+	}
+	if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(challenge[:])), []byte(payload.Challenge)) != 1 {
+		return nil, fmt.Errorf("%w: pkce verifier mismatch", ErrMonitorGrantInvalid)
+	}
+	parent, err := activeMonitorParent(flow.UserId, flow.SessionId, payload.UserAuthVersion)
+	if err != nil {
+		return nil, err
+	}
+	return &MonitorConfidentialExchangeResult{
+		UserID:                 parent.UserID,
+		ParentSessionExpiresAt: parent.ExpiresAt,
+	}, nil
 }
 
 // RefreshMonitorSession rotates a monitor refresh token. Only monitor sessions
