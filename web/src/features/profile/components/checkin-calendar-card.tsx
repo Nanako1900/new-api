@@ -126,6 +126,26 @@ export function CheckinCalendarCard(props: CheckinCalendarCardProps) {
 
   const checkedToday = checkinData?.stats?.checked_in_today === true
   const todayAward = checkinRecordsMap[todayString]
+  const pityHint = useMemo(() => {
+    if (
+      !checkinData?.tiered_enabled ||
+      !checkinData.pity_count ||
+      checkinData.pity_count <= 0 ||
+      checkinData.threshold_quota === undefined
+    ) {
+      return null
+    }
+    const threshold = formatQuotaWithCurrency(checkinData.threshold_quota)
+    if (checkinData.stats?.next_guaranteed) {
+      return t('Next check-in guarantees > {{threshold}}', { threshold })
+    }
+    const remaining = checkinData.stats?.pity_remaining
+    if (remaining === undefined) return null
+    return t('{{count}} check-ins left for guaranteed > {{threshold}}', {
+      count: remaining,
+      threshold,
+    })
+  }, [checkinData, t])
   // No GeeTest traffic while the button cannot check in.
   const captcha = useCaptcha({
     active: checkinEnabled && !isLoading && !checkedToday,
@@ -285,6 +305,11 @@ export function CheckinCalendarCard(props: CheckinCalendarCardProps) {
                     ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
                     : t('Check in daily to receive random quota rewards')}
                 </p>
+                {pityHint && (
+                  <p className='text-primary mt-1 text-xs font-medium'>
+                    {pityHint}
+                  </p>
+                )}
               </div>
             </button>
             <Button

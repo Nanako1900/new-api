@@ -222,6 +222,12 @@ export interface CheckinStats {
   checkin_count: number
   /** Check-in records for the queried month */
   records: CheckinRecord[]
+  /** Consecutive check-ins at or below threshold since the last high-tier reward */
+  pity_misses?: number
+  /** Remaining check-ins until the next guaranteed high-tier reward */
+  pity_remaining?: number
+  /** Whether the next check-in is guaranteed to exceed the threshold */
+  next_guaranteed?: boolean
 }
 
 /**
@@ -230,6 +236,16 @@ export interface CheckinStats {
 export interface CheckinStatusResponse {
   /** Whether check-in feature is enabled */
   enabled: boolean
+  /** Minimum check-in quota */
+  min_quota?: number
+  /** Maximum check-in quota */
+  max_quota?: number
+  /** Whether tiered reward & pity is currently active */
+  tiered_enabled?: boolean
+  /** Threshold quota dividing normal and high tiers */
+  threshold_quota?: number
+  /** Number of check-ins to guarantee a high-tier reward (0 = disabled) */
+  pity_count?: number
   /** Check-in statistics */
   stats: CheckinStats
 }
@@ -240,6 +256,12 @@ export interface CheckinStatusResponse {
 export interface CheckinResponse {
   /** Quota awarded for this check-in */
   quota_awarded: number
+  /** Date of this check-in */
+  checkin_date?: string
+  /** Whether this reward landed in the high tier */
+  is_high_tier?: boolean
+  /** Whether this reward was triggered by pity */
+  pity_triggered?: boolean
 }
 
 /**

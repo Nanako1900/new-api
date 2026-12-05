@@ -177,11 +177,86 @@ func HasCheckedInToday(userId int) (bool, error) {
 	return count > 0, err
 }
 
+// CheckinOutcome describes a completed check-in and how its reward was rolled.
+type CheckinOutcome struct {
+	*Checkin
+	IsHighTier    bool
+	PityTriggered bool
+}
+
+type checkinRewardResult struct {
+	QuotaAwarded  int
+	IsHighTier    bool
+	PityTriggered bool
+}
+
+// calculateCheckinReward computes a check-in quota award using either uniform
+// distribution or tiered probability with hard pity above ThresholdQuota.
+func calculateCheckinReward(
+	setting operation_setting.CheckinSetting,
+	missesSinceHigh int64,
+	rollFloat func() float64,
+	rollInt63n func(int64) int64,
+) checkinRewardResult {
+	if setting.MaxQuota <= setting.MinQuota {
+		return checkinRewardResult{QuotaAwarded: setting.MinQuota}
+	}
+
+	if !setting.IsTieredActive() {
+		span := int64(setting.MaxQuota) - int64(setting.MinQuota) + 1
+		return checkinRewardResult{
+			QuotaAwarded: setting.MinQuota + int(rollInt63n(span)),
+		}
+	}
+
+	pityTriggered := setting.PityCount > 0 && missesSinceHigh >= int64(setting.PityCount-1)
+	prob := setting.EffectiveHighTierProbability()
+	isHighTier := pityTriggered || (prob > 0 && rollFloat()*100 < prob)
+
+	if isHighTier {
+		highMin := int64(setting.ThresholdQuota) + 1
+		span := int64(setting.MaxQuota) - highMin + 1
+		return checkinRewardResult{
+			QuotaAwarded:  int(highMin + rollInt63n(span)),
+			IsHighTier:    true,
+			PityTriggered: pityTriggered,
+		}
+	}
+
+	span := int64(setting.ThresholdQuota) - int64(setting.MinQuota) + 1
+	return checkinRewardResult{
+		QuotaAwarded: setting.MinQuota + int(rollInt63n(span)),
+	}
+}
+
+// getUserCheckinMissesSinceHigh counts consecutive check-ins with
+// quota_awarded <= thresholdQuota since the user's latest high-tier check-in.
+func getUserCheckinMissesSinceHigh(userId int, thresholdQuota int) (int64, error) {
+	var lastHigh Checkin
+	err := DB.Select("checkin_date").
+		Where("user_id = ? AND quota_awarded > ?", userId, thresholdQuota).
+		Order("checkin_date DESC").
+		First(&lastHigh).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
+	}
+
+	var misses int64
+	query := DB.Model(&Checkin{}).Where("user_id = ?", userId)
+	if err == nil {
+		query = query.Where("checkin_date > ?", lastHigh.CheckinDate)
+	}
+	if countErr := query.Count(&misses).Error; countErr != nil {
+		return 0, countErr
+	}
+	return misses, nil
+}
+
 // UserCheckin 执行用户签到
 // MySQL 和 PostgreSQL 使用事务保证原子性
 // SQLite 不支持嵌套事务，使用顺序操作 + 手动回滚
-func UserCheckin(userId int) (*Checkin, error) {
-	setting := operation_setting.GetCheckinSetting()
+func UserCheckin(userId int) (*CheckinOutcome, error) {
+	setting := *operation_setting.GetCheckinSetting()
 	if !setting.Enabled {
 		return nil, common.NewMessage("Check-in feature is not enabled")
 	}
@@ -195,11 +270,16 @@ func UserCheckin(userId int) (*Checkin, error) {
 		return nil, common.NewMessage("Already checked in today")
 	}
 
-	// 计算随机额度奖励
-	quotaAwarded := setting.MinQuota
-	if setting.MaxQuota > setting.MinQuota {
-		quotaAwarded = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
+	var missesSinceHigh int64
+	if setting.IsTieredActive() && setting.PityCount > 0 {
+		missesSinceHigh, err = getUserCheckinMissesSinceHigh(userId, setting.ThresholdQuota)
+		if err != nil {
+			return nil, err
+		}
 	}
+
+	reward := calculateCheckinReward(setting, missesSinceHigh, rand.Float64, rand.Int63n)
+	quotaAwarded := reward.QuotaAwarded
 
 	today := time.Now().Format("2006-01-02")
 	checkin := &Checkin{
@@ -222,7 +302,11 @@ func UserCheckin(userId int) (*Checkin, error) {
 		return nil, err
 	}
 	invalidateCheckinLeaderboardIfAffected(today, quotaAwarded)
-	return result, nil
+	return &CheckinOutcome{
+		Checkin:       result,
+		IsHighTier:    reward.IsHighTier,
+		PityTriggered: reward.PityTriggered,
+	}, nil
 }
 
 // userCheckinWithTransaction 使用事务执行签到（适用于 MySQL 和 PostgreSQL）
@@ -303,13 +387,26 @@ func GetUserCheckinStats(userId int, month string) (map[string]any, error) {
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Count(&totalCheckins)
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Select("COALESCE(SUM(quota_awarded), 0)").Scan(&totalQuota)
 
-	return map[string]any{
+	result := map[string]any{
 		"total_quota":      totalQuota,      // 所有时间累计获得的额度
 		"total_checkins":   totalCheckins,   // 所有时间累计签到次数
 		"checkin_count":    len(records),    // 本月签到次数
 		"checked_in_today": hasCheckedToday, // 今天是否已签到
 		"records":          checkinRecords,  // 本月签到记录详情（不含id和user_id）
-	}, nil
+	}
+
+	setting := *operation_setting.GetCheckinSetting()
+	if setting.IsTieredActive() && setting.PityCount > 0 {
+		misses, missErr := getUserCheckinMissesSinceHigh(userId, setting.ThresholdQuota)
+		if missErr != nil {
+			return nil, missErr
+		}
+		result["pity_misses"] = misses
+		result["pity_remaining"] = max(1, setting.PityCount-int(misses))
+		result["next_guaranteed"] = misses >= int64(setting.PityCount-1)
+	}
+
+	return result, nil
 }
 
 // GetDailyCheckinLeaderboard returns today's top check-in reward earners and the
