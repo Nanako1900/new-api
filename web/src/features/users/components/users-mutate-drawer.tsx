@@ -24,6 +24,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import {
   SideDrawerSection,
   sideDrawerContentClassName,
@@ -510,6 +511,24 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+
+                  {currentRow?.register_ip && (
+                    <div className='space-y-1.5'>
+                      <Label>{t('Registration IP')}</Label>
+                      <div className='flex items-center gap-2'>
+                        <Input
+                          value={currentRow.register_ip}
+                          readOnly
+                          className='bg-muted/50 font-mono text-xs'
+                        />
+                        <CopyButton
+                          value={currentRow.register_ip}
+                          size='icon'
+                          aria-label={t('Copy registration IP')}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </SideDrawerSection>
               )}
 

@@ -59,6 +59,7 @@ export const userSchema = z.object({
   last_login_at: z.number().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
+  register_ip: z.string().optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -146,7 +147,103 @@ export interface ManageUserQuotaPayload {
 }
 
 // ============================================================================
+// IP Risk Inspection & Batch Disable Types
+// ============================================================================
+
+export type IPRiskSource = 'register' | 'all_login'
+export type IPRiskPrefixMode = 'subnet' | 'exact' | 'wide'
+
+export interface IPRiskInviterSummary {
+  id: number
+  username: string
+  count: number
+}
+
+export interface IPRiskCluster {
+  cidr: string
+  total_users: number
+  enabled_users: number
+  disabled_users: number
+  no_linux_do_users: number
+  unpaid_users: number
+  high_risk_users: number
+  distinct_ips: number
+  sample_ips: string[]
+  top_inviters: IPRiskInviterSummary[]
+  latest_seen_at: number
+}
+
+export interface IPRiskClusterResult {
+  clusters: IPRiskCluster[]
+  total_clusters: number
+  scanned_users: number
+  truncated: boolean
+}
+
+export interface IPRiskUser {
+  id: number
+  username: string
+  display_name: string
+  email: string
+  role: number
+  status: number
+  group: string
+  quota: number
+  used_quota: number
+  request_count: number
+  created_at: number
+  last_login_at: number
+  register_ip: string
+  matched_ips: string[]
+  ip_sources: string[]
+  has_linux_do: boolean
+  linux_do_id?: string
+  has_github: boolean
+  inviter_id: number
+  inviter_username?: string
+  paid_order_count: number
+  paid_amount: number
+  remark: string
+  manageable: boolean
+  latest_matched_at: number
+}
+
+export interface IPRiskUsersResult {
+  cidr: string
+  users: IPRiskUser[]
+  total: number
+  truncated: boolean
+}
+
+export interface GetIPRiskClustersParams {
+  days?: number
+  source?: IPRiskSource
+  prefix_mode?: IPRiskPrefixMode
+  min_users?: number
+  limit?: number
+}
+
+export interface GetIPRiskUsersParams {
+  cidr: string
+  days?: number
+  source?: IPRiskSource
+}
+
+export interface BatchDisableUsersPayload {
+  user_ids: number[]
+  remark?: string
+}
+
+export interface BatchDisableUsersResult {
+  disabled_count: number
+  already_disabled_count: number
+  remark_updated_count: number
+  skipped_count: number
+  disabled_ids: number[]
+}
+
+// ============================================================================
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType = 'create' | 'update' | 'delete' | 'ip-risk'

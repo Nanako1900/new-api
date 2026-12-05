@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus } from 'lucide-react'
+import { Plus, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -32,8 +32,16 @@ export function UsersPrimaryButtons() {
     setOpen('create')
   }
 
+  const handleOpenIPRisk = () => {
+    setOpen('ip-risk')
+  }
+
   return (
     <div className='flex gap-2'>
+      <Button variant='outline' size='sm' onClick={handleOpenIPRisk}>
+        <ShieldAlert className='h-4 w-4' />
+        {t('IP Range Check')}
+      </Button>
       <Button size='sm' onClick={handleCreate}>
         <Plus className='h-4 w-4' />
         {t('Add User')}

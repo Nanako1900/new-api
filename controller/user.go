@@ -294,6 +294,7 @@ func Register(c *gin.Context) {
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser,
 		Status:      common.UserStatusEnabled,
+		RegisterIP:  model.NormalizeClientIP(c.ClientIP()),
 		AuthVersion: 1,
 	}
 	if err := common.Validate.Struct(&user); err != nil {

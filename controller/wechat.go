@@ -84,6 +84,7 @@ func WeChatAuth(c *gin.Context) {
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
+			user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
 
 			if err := model.UserCreationTransaction(func(tx *gorm.DB) error { return user.InsertWithGeneratedUsername(tx, 0, "wechat_") }); err != nil {
 				common.ApiError(c, err)
