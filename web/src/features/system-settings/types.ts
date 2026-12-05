@@ -383,6 +383,10 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'checkin_setting.tiered_enabled': boolean
+  'checkin_setting.threshold_quota': number
+  'checkin_setting.high_tier_probability': number
+  'checkin_setting.pity_count': number
   'checkin_setting.leaderboard_enabled': boolean
   'checkin_setting.leaderboard_mask_name': boolean
 }

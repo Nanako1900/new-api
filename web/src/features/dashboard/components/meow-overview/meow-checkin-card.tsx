@@ -138,6 +138,27 @@ export function MeowCheckinCard() {
   }, [shown.data])
 
   const checkedToday = current.data?.stats?.checked_in_today === true
+  const pityHint = useMemo(() => {
+    const data = current.data
+    if (
+      !data?.tiered_enabled ||
+      !data.pity_count ||
+      data.pity_count <= 0 ||
+      data.threshold_quota === undefined
+    ) {
+      return null
+    }
+    const threshold = formatQuotaWithCurrency(data.threshold_quota)
+    if (data.stats?.next_guaranteed) {
+      return t('Next check-in guarantees > {{threshold}}', { threshold })
+    }
+    const remaining = data.stats?.pity_remaining
+    if (remaining === undefined) return null
+    return t('{{count}} check-ins left for guaranteed > {{threshold}}', {
+      count: remaining,
+      threshold,
+    })
+  }, [current.data, t])
   // No GeeTest traffic while the button cannot check in.
   const captcha = useCaptcha({ active: !current.isLoading && !checkedToday })
   const streak = checkinStreak(today, checkedDates)
@@ -228,17 +249,25 @@ export function MeowCheckinCard() {
         <CheckinLeaderboard enabled={leaderboardEnabled} />
       )}
 
-      <Button
-        className={cn(
-          'mt-auto h-11 w-full rounded-xl text-[15px] font-extrabold',
-          checkedToday &&
-            'bg-muted text-muted-foreground hover:bg-muted disabled:opacity-100'
+      <div className='mt-auto flex flex-col gap-2'>
+        {pityHint && (
+          <p className='text-muted-foreground text-center text-xs font-medium'>
+            {pityHint}
+          </p>
         )}
-        disabled={checkedToday || checkinLoading || current.isLoading}
-        onClick={() => void doCheckin()}
-      >
-        {buttonLabel}
-      </Button>
+
+        <Button
+          className={cn(
+            'h-11 w-full rounded-xl text-[15px] font-extrabold',
+            checkedToday &&
+              'bg-muted text-muted-foreground hover:bg-muted disabled:opacity-100'
+          )}
+          disabled={checkedToday || checkinLoading || current.isLoading}
+          onClick={() => void doCheckin()}
+        >
+          {buttonLabel}
+        </Button>
+      </div>
     </div>
   )
 }

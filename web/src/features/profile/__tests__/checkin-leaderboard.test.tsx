@@ -397,6 +397,10 @@ describe('CheckinSettingsSection leaderboard toggles', () => {
                 enabled: true,
                 minQuota: 1000,
                 maxQuota: 10000,
+                tieredEnabled: false,
+                thresholdQuota: 5000,
+                highTierProbability: 5,
+                pityCount: 10,
                 leaderboardEnabled: false,
                 leaderboardMaskName: true,
               }}
