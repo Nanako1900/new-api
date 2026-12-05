@@ -26,6 +26,15 @@ export interface AffiliateSummary {
   earned_cents: number
   paid_cents: number
   reversed_cents: number
+  can_bind_inviter?: boolean
+  inviter_bind_deadline?: number
+  inviter_bind_remaining_seconds?: number
+}
+
+export interface BindInviterResult {
+  inviter_id: number
+  inviter_name: string
+  invitee_bonus_quota: number
 }
 
 export interface AffiliateEntry {

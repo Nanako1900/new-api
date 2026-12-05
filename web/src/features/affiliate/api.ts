@@ -24,6 +24,7 @@ import type {
   AffiliateEntry,
   AffiliatePage,
   AffiliateSummary,
+  BindInviterResult,
   Invitee,
   InviteeTopUps,
 } from './types'
@@ -83,4 +84,12 @@ export async function manageAffiliate(
     }
   )
   requireServerSuccess(response.data)
+}
+
+export async function bindInviter(affCode: string): Promise<BindInviterResult> {
+  const response = await api.post<Response<BindInviterResult>>(
+    '/api/user/affiliate/bind',
+    { aff_code: affCode }
+  )
+  return requireServerSuccess(response.data).data
 }

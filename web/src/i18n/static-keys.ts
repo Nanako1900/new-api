@@ -19,6 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Invalid invitation code',
+  'Invalid or unavailable invitation code',
+  'An inviter has already been bound to this account',
+  'Invitation codes can only be bound within 24 hours of registration',
+  'You cannot use your own invitation code',
+  'Please enter a valid invitation code or link',
   'Check-in leaderboard is not enabled',
   'Top',
   'The Claude Code User-Agent preset cannot include custom rules',

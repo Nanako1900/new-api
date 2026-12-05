@@ -133,6 +133,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/passkey", middleware.DisableCache(), controller.PasskeyDelete)
 				selfRoute.GET("/aff", controller.GetAffCode)
 				selfRoute.GET("/affiliate", controller.GetAffiliate)
+				selfRoute.POST("/affiliate/bind", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("affiliate-bind"), controller.BindInviter)
 				selfRoute.GET("/affiliate/history", controller.GetAffiliateHistory)
 				selfRoute.GET("/affiliate/invitees", controller.GetSelfAffiliateInvitees)
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)

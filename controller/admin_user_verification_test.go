@@ -486,7 +486,7 @@ func TestAdminAffiliateAuthorization(t *testing.T) {
 
 func TestAffiliateSelfReadIgnoresForeignQueryID(t *testing.T) {
 	operator, identity, target := setupAdminUserTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.AffiliateAccount{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.AffiliateAccount{}, &model.AffiliateChange{}))
 	require.NoError(t, model.DB.Create(&model.AffiliateAccount{UserID: operator.Id, BalanceCents: 123}).Error)
 	require.NoError(t, model.DB.Create(&model.AffiliateAccount{UserID: target.Id, BalanceCents: 999}).Error)
 	response := adminUserRequest(http.MethodGet, fmt.Sprintf("/api/user/affiliate?user_id=%d", target.Id), "", "", identity, common.RoleCommonUser, nil, GetAffiliate)
@@ -496,6 +496,47 @@ func TestAffiliateSelfReadIgnoresForeignQueryID(t *testing.T) {
 	require.NoError(t, common.Unmarshal(result.Data, &summary))
 	assert.Equal(t, operator.Id, summary.UserID)
 	assert.EqualValues(t, 123, summary.BalanceCents)
+	assert.True(t, summary.CanBindInviter)
+	assert.Positive(t, summary.InviterBindDeadline)
+}
+
+func TestBindInviterEndpoint(t *testing.T) {
+	operator, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AffiliateAccount{}, &model.AffiliateChange{}, &model.AffiliateGraphLock{}))
+
+	selfResp := adminUserRequest(http.MethodGet, "/api/user/self", "", "", identity, common.RoleCommonUser, nil, GetSelf)
+	selfResult := decodeSecurityEnrollmentResponse(t, selfResp)
+	require.True(t, selfResult.Success, selfResp.Body.String())
+	var selfData map[string]any
+	require.NoError(t, common.Unmarshal(selfResult.Data, &selfData))
+	assert.Equal(t, true, selfData["can_bind_inviter"])
+	assert.Positive(t, selfData["created_at"])
+
+	badResp := adminUserRequest(http.MethodPost, "/api/user/affiliate/bind", "{bad", "", identity, common.RoleCommonUser, nil, BindInviter)
+	badResult := decodeSecurityEnrollmentResponse(t, badResp)
+	assert.False(t, badResult.Success)
+	assert.Equal(t, "Invalid invitation code", badResult.Message)
+
+	bindResp := adminUserRequest(http.MethodPost, "/api/user/affiliate/bind", fmt.Sprintf(`{"aff_code":%q}`, target.AffCode), "", identity, common.RoleCommonUser, nil, BindInviter)
+	bindResult := decodeSecurityEnrollmentResponse(t, bindResp)
+	require.True(t, bindResult.Success, bindResp.Body.String())
+	var bound model.BindInviterResult
+	require.NoError(t, common.Unmarshal(bindResult.Data, &bound))
+	assert.Equal(t, target.Id, bound.InviterID)
+
+	repeatResp := adminUserRequest(http.MethodPost, "/api/user/affiliate/bind", fmt.Sprintf(`{"aff_code":%q}`, target.AffCode), "", identity, common.RoleCommonUser, nil, BindInviter)
+	repeatResult := decodeSecurityEnrollmentResponse(t, repeatResp)
+	assert.False(t, repeatResult.Success)
+	assert.Equal(t, "An inviter has already been bound to this account", repeatResult.Message)
+
+	afterResp := adminUserRequest(http.MethodGet, "/api/user/self", "", "", identity, common.RoleCommonUser, nil, GetSelf)
+	afterResult := decodeSecurityEnrollmentResponse(t, afterResp)
+	require.True(t, afterResult.Success)
+	var afterData map[string]any
+	require.NoError(t, common.Unmarshal(afterResult.Data, &afterData))
+	assert.Equal(t, false, afterData["can_bind_inviter"])
+	assert.Equal(t, float64(target.Id), afterData["inviter_id"])
+	_ = operator
 }
 
 func TestAffiliateProofRejectsMissingOrUnknownFields(t *testing.T) {
