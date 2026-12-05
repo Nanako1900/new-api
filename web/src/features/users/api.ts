@@ -31,6 +31,12 @@ import type {
   UserFormData,
   ManageUserAction,
   ManageUserQuotaPayload,
+  GetIPRiskClustersParams,
+  GetIPRiskUsersParams,
+  IPRiskClusterResult,
+  IPRiskUsersResult,
+  BatchDisableUsersPayload,
+  BatchDisableUsersResult,
   ApiResponse,
 } from './types'
 
@@ -263,6 +269,58 @@ export async function adminUnbindCustomOAuth(
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${userId}/oauth/bindings/${providerId}`,
+    securityProofConfig(proofToken)
+  )
+  return res.data
+}
+
+// ============================================================================
+// IP Risk Inspection & Batch Disable APIs
+// ============================================================================
+
+export async function getIPRiskClusters(
+  params: GetIPRiskClustersParams = {}
+): Promise<IPRiskClusterResult> {
+  const res = await api.get<ApiResponse<IPRiskClusterResult>>(
+    '/api/user/ip_risk/clusters',
+    { params }
+  )
+  requireServerSuccess(res.data)
+  return (
+    res.data.data ?? {
+      clusters: [],
+      total_clusters: 0,
+      scanned_users: 0,
+      truncated: false,
+    }
+  )
+}
+
+export async function getIPRiskUsers(
+  params: GetIPRiskUsersParams
+): Promise<IPRiskUsersResult> {
+  const res = await api.get<ApiResponse<IPRiskUsersResult>>(
+    '/api/user/ip_risk/users',
+    { params }
+  )
+  requireServerSuccess(res.data)
+  return (
+    res.data.data ?? {
+      cidr: params.cidr,
+      users: [],
+      total: 0,
+      truncated: false,
+    }
+  )
+}
+
+export async function batchDisableUsers(
+  payload: BatchDisableUsersPayload,
+  proofToken: string
+): Promise<ApiResponse<BatchDisableUsersResult>> {
+  const res = await api.post(
+    '/api/user/batch_disable',
+    payload,
     securityProofConfig(proofToken)
   )
   return res.data
