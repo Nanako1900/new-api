@@ -331,6 +331,7 @@ describe('notifications a user receives', () => {
     await save(onUpdate)
     expect(sentBody(put)).not.toHaveProperty('channel_notify_enabled')
     expect(sentBody(put)).not.toHaveProperty('quota_warning_enabled')
+    expect(sentBody(put)).not.toHaveProperty('record_ip_log')
   })
 
   it('an admin turning channel notifications on saves the switch', async () => {

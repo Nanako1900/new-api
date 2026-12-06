@@ -295,12 +295,10 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	otherStr := other.JSONString()
-	// 判断是否需要记录 IP
-	needRecordIp := false
+	// 判断是否需要记录 IP（未显式关闭时默认记录）
+	needRecordIp := true
 	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
+		needRecordIp = settingMap.ShouldRecordIpLog()
 	}
 	log := &Log{
 		UserId:           userId,
@@ -364,12 +362,10 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	other := params.Other
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()
-	// 判断是否需要记录 IP
-	needRecordIp := false
+	// 判断是否需要记录 IP（未显式关闭时默认记录）
+	needRecordIp := true
 	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
+		needRecordIp = settingMap.ShouldRecordIpLog()
 	}
 	log := &Log{
 		UserId:           userId,

@@ -21,6 +21,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ActivityTimeCell } from '@/components/activity-time-cell'
+import { CopyButton } from '@/components/copy-button'
 import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { LongText } from '@/components/long-text'
@@ -97,15 +98,25 @@ export function useUsersColumns(): ColumnDef<User>[] {
         header: t('Username'),
         cell: ({ row }) => {
           const username = row.getValue('username') as string
-          const displayName = row.original.display_name
+          const email = row.original.email?.trim() || ''
+          const displayName = row.original.display_name?.trim() || ''
           const remark = row.original.remark
+          const hasLinuxDo = Boolean(row.original.linux_do_id?.trim())
 
           return (
-            <div className='flex min-w-[160px] flex-col gap-1'>
-              <div className='flex items-center gap-2'>
-                <LongText className='max-w-[140px] text-sm font-normal'>
+            <div className='flex min-w-[180px] flex-col gap-0.5'>
+              <div className='flex items-center gap-1.5'>
+                <LongText className='max-w-[160px] text-sm font-normal'>
                   {username}
                 </LongText>
+                {hasLinuxDo && (
+                  <StatusBadge
+                    variant='info'
+                    copyable={false}
+                    label={t('LinuxDO')}
+                    className='font-normal'
+                  />
+                )}
                 {remark && (
                   <Tooltip>
                     <TooltipTrigger
@@ -125,19 +136,29 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   </Tooltip>
                 )}
               </div>
-              {displayName && displayName !== username && (
+              {email && (
                 <div
                   data-table-text='secondary'
-                  className='text-muted-foreground max-w-[180px] text-xs font-normal'
+                  className='text-muted-foreground max-w-[240px] text-xs font-normal'
                 >
-                  <LongText>{displayName}</LongText>
+                  <LongText>{email}</LongText>
                 </div>
               )}
+              {displayName &&
+                displayName !== username &&
+                displayName !== email && (
+                  <div
+                    data-table-text='secondary'
+                    className='text-muted-foreground max-w-[220px] text-xs font-normal'
+                  >
+                    <LongText>{displayName}</LongText>
+                  </div>
+                )}
             </div>
           )
         },
         enableHiding: false,
-        size: 220,
+        size: 260,
         meta: { mobileTitle: true },
       },
       {
@@ -271,6 +292,32 @@ export function useUsersColumns(): ColumnDef<User>[] {
           )
         },
         size: 240,
+        enableSorting: false,
+        meta: { mobileHidden: true },
+      },
+      {
+        accessorKey: 'register_ip',
+        header: t('Registration IP'),
+        cell: ({ row }) => {
+          const registerIP = row.original.register_ip?.trim()
+          if (!registerIP) {
+            return <span className='text-muted-foreground text-sm'>—</span>
+          }
+          return (
+            <div className='flex items-center gap-1'>
+              <LongText className='max-w-[140px] font-mono text-xs font-normal'>
+                {registerIP}
+              </LongText>
+              <CopyButton
+                value={registerIP}
+                size='icon'
+                className='size-6'
+                aria-label={t('Copy registration IP')}
+              />
+            </div>
+          )
+        },
+        size: 180,
         enableSorting: false,
         meta: { mobileHidden: true },
       },

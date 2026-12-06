@@ -686,7 +686,17 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			want: kept(dto.UserSetting{
 				NotifyType: dto.NotifyTypeWebhook, WebhookUrl: "https://example.com/hook", WebhookSecret: "hook-secret",
 				QuotaWarningThreshold: 2000, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true,
-				AcceptUnsetRatioModel: true, RecordIpLog: true,
+				AcceptUnsetRatioModel: true, RecordIpLog: &on,
+			}),
+		},
+		{
+			name:        "user explicitly turns off ip log",
+			role:        common.RoleCommonUser,
+			body:        `{"notify_type":"email","record_ip_log":false}`,
+			wantSuccess: true,
+			want: kept(dto.UserSetting{
+				NotifyType: dto.NotifyTypeEmail, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &on,
+				UpstreamModelUpdateNotifyEnabled: true, RecordIpLog: &off,
 			}),
 		},
 		{

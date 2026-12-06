@@ -49,14 +49,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderPrivacy() {
+function renderPrivacy(targetProfile: UserProfile = profile) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const onUpdate = vi.fn()
   const rendered = render(
     <QueryClientProvider client={client}>
-      <PrivacyCard profile={profile} onUpdate={onUpdate} />
+      <PrivacyCard profile={targetProfile} onUpdate={onUpdate} />
       <Toaster />
     </QueryClientProvider>
   )
@@ -64,6 +64,27 @@ function renderPrivacy() {
 }
 
 describe('privacy settings', () => {
+  it('defaults Record IP Address to checked when setting is unset and saves false when toggled off', async () => {
+    const unsetProfile: UserProfile = { ...profile, setting: undefined }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: unsetProfile },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    const { onUpdate } = renderPrivacy(unsetProfile)
+    const toggle = screen.getByRole('switch', { name: 'Record IP Address' })
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(toggle).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(put).toHaveBeenCalledWith(
+      '/api/user/setting',
+      expect.objectContaining({ record_ip_log: false })
+    )
+  })
   it('keyboard toggling off saves false and refreshes the displayed profile', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: profile },
