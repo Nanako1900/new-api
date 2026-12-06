@@ -36,11 +36,13 @@ export interface AffiliateSummary {
   earned_cents: number
   paid_cents: number
   reversed_cents: number
+  can_bind_inviter?: boolean
+  inviter_bind_deadline?: number
+  inviter_bind_remaining_seconds?: number
+  bind_grace_expires_at?: number
   can_claim_invitee?: number
   daily_claim_limit?: number
   monthly_claim_limit?: number
-  can_bind_inviter?: boolean
-  bind_grace_expires_at?: number
   effective_daily_claim_limit?: number
   effective_monthly_claim_limit?: number
   daily_claims_used?: number
@@ -51,6 +53,7 @@ export interface AffiliateSummary {
 export interface BindInviterResult {
   inviter_id: number
   inviter_name: string
+  invitee_bonus_quota: number
   reward_status?: string
 }
 

@@ -284,6 +284,11 @@ const BILLING_SECTIONS = [
           enabled: settings['checkin_setting.enabled'],
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
+          tieredEnabled: settings['checkin_setting.tiered_enabled'],
+          thresholdQuota: settings['checkin_setting.threshold_quota'],
+          highTierProbability:
+            settings['checkin_setting.high_tier_probability'],
+          pityCount: settings['checkin_setting.pity_count'],
           leaderboardEnabled: settings['checkin_setting.leaderboard_enabled'],
           leaderboardMaskName:
             settings['checkin_setting.leaderboard_mask_name'],

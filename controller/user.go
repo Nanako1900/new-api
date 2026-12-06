@@ -503,35 +503,40 @@ func GetSelf(c *gin.Context) {
 // administrator-only remarks.
 func buildSelfUserData(user *model.User) map[string]any {
 	userSetting := user.GetSetting()
+	bindStatus := model.GetInviterBindStatus(user)
 	permissions := calculateUserPermissions(user.Role)
 	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
 	return map[string]any{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"has_password":      user.HasPassword,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,
+		"id":                             user.Id,
+		"username":                       user.Username,
+		"display_name":                   user.DisplayName,
+		"has_password":                   user.HasPassword,
+		"role":                           user.Role,
+		"status":                         user.Status,
+		"email":                          user.Email,
+		"github_id":                      user.GitHubId,
+		"discord_id":                     user.DiscordId,
+		"oidc_id":                        user.OidcId,
+		"wechat_id":                      user.WeChatId,
+		"telegram_id":                    user.TelegramId,
+		"group":                          user.Group,
+		"quota":                          user.Quota,
+		"used_quota":                     user.UsedQuota,
+		"request_count":                  user.RequestCount,
+		"aff_code":                       user.AffCode,
+		"aff_count":                      user.AffCount,
+		"aff_quota":                      user.AffQuota,
+		"aff_history_quota":              user.AffHistoryQuota,
+		"inviter_id":                     user.InviterId,
+		"created_at":                     user.CreatedAt,
+		"can_bind_inviter":               bindStatus.CanBind,
+		"inviter_bind_deadline":          bindStatus.Deadline,
+		"inviter_bind_remaining_seconds": bindStatus.RemainingSeconds,
+		"linux_do_id":                    user.LinuxDOId,
+		"setting":                        user.Setting,
+		"stripe_customer":                user.StripeCustomer,
+		"sidebar_modules":                userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":                    permissions,
 	}
 }
 

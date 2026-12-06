@@ -689,3 +689,86 @@ func TestMonitorGlobalStreamCarriesEveryUsersRequestRows(t *testing.T) {
 	assert.NotContains(t, data, "secret-diagnostics")
 	assert.NotContains(t, data, "another user's top-up")
 }
+
+func TestMonitorConfidentialExchangeCrossSiteWithRoles(t *testing.T) {
+	env := setupMonitorRouterTest(t)
+	prevSecret := common.MonitorClientSecret
+	t.Cleanup(func() { common.MonitorClientSecret = prevSecret })
+
+	crossSiteCallback := "https://abacus.nanako.org/auth/callback"
+	common.MonitorRedirectURIs = append(common.MonitorRedirectURIs, crossSiteCallback)
+	common.MonitorOrigins = append(common.MonitorOrigins, "https://abacus.nanako.org")
+
+	// Start an existing monitor console session to verify confidential exchange does not disturb it.
+	existingAccessToken, _ := env.signIn(t)
+
+	// Elevate user to Admin first, then Root.
+	for _, tc := range []struct {
+		name     string
+		role     int
+		wantName string
+	}{
+		{"admin", common.RoleAdminUser, "admin"},
+		{"root", common.RoleRootUser, "root"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", env.user.Id).Update("role", tc.role).Error)
+
+			authorize := env.do(monitorTestRequest{
+				method: http.MethodPost,
+				path:   "/api/user/monitor/authorize",
+				bearer: env.dashboardToken,
+				body:   `{"redirect_uri":"` + crossSiteCallback + `","code_challenge":"` + monitorTestChallenge + `","code_challenge_method":"S256"}`,
+			})
+			require.Equal(t, http.StatusOK, authorize.Code, authorize.Body.String())
+			code := responseJSON(t, authorize)["data"].(map[string]any)["code"].(string)
+
+			// Disabled when MONITOR_CLIENT_SECRET is empty.
+			common.MonitorClientSecret = ""
+			disabled := env.do(monitorTestRequest{
+				method: http.MethodPost,
+				path:   "/api/monitor/auth/exchange",
+				body:   `{"code":"` + code + `","code_verifier":"` + monitorTestVerifier + `","redirect_uri":"` + crossSiteCallback + `","client_secret":"any"}`,
+			})
+			assert.Equal(t, http.StatusNotFound, disabled.Code)
+			assert.Equal(t, "MONITOR_DISABLED", responseJSON(t, disabled)["code"])
+
+			// Wrong secret is rejected WITHOUT burning the authorization code.
+			common.MonitorClientSecret = "top-secret-finance-key"
+			wrong := env.do(monitorTestRequest{
+				method: http.MethodPost,
+				path:   "/api/monitor/auth/exchange",
+				body:   `{"code":"` + code + `","code_verifier":"` + monitorTestVerifier + `","redirect_uri":"` + crossSiteCallback + `","client_secret":"wrong"}`,
+			})
+			assert.Equal(t, http.StatusUnauthorized, wrong.Code)
+			assert.Equal(t, "MONITOR_AUTH_INVALID", responseJSON(t, wrong)["code"])
+
+			// Valid server-to-server call (no Origin, no SameSite binding cookie) succeeds and returns role + role_name.
+			okResp := env.do(monitorTestRequest{
+				method: http.MethodPost,
+				path:   "/api/monitor/auth/exchange",
+				body:   `{"code":"` + code + `","code_verifier":"` + monitorTestVerifier + `","redirect_uri":"` + crossSiteCallback + `","client_secret":"top-secret-finance-key"}`,
+			})
+			require.Equal(t, http.StatusOK, okResp.Code, okResp.Body.String())
+			data := responseJSON(t, okResp)["data"].(map[string]any)
+			userObj := data["user"].(map[string]any)
+			assert.EqualValues(t, env.user.Id, userObj["id"])
+			assert.EqualValues(t, tc.role, userObj["role"])
+			assert.Equal(t, tc.wantName, userObj["role_name"])
+			assert.NotZero(t, data["parent_session_expires_at"])
+
+			// Replaying the same code fails.
+			replay := env.do(monitorTestRequest{
+				method: http.MethodPost,
+				path:   "/api/monitor/auth/exchange",
+				body:   `{"code":"` + code + `","code_verifier":"` + monitorTestVerifier + `","redirect_uri":"` + crossSiteCallback + `","client_secret":"top-secret-finance-key"}`,
+			})
+			assert.Equal(t, http.StatusBadRequest, replay.Code)
+			assert.Equal(t, "MONITOR_GRANT_INVALID", responseJSON(t, replay)["code"])
+		})
+	}
+
+	// Existing meowapi-monitor session remains alive!
+	self := env.do(monitorTestRequest{method: http.MethodGet, path: "/api/monitor/self", origin: monitorTestOrigin, bearer: existingAccessToken})
+	assert.Equal(t, http.StatusOK, self.Code, self.Body.String())
+}

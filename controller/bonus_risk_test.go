@@ -891,7 +891,7 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	require.NoError(t, db.Create(&targetAlreadyMine).Error)
 
 	// --- 1. Self-bind inviter ---
-	_, err := model.BindInviterByAffCode(promoter.Id, "PR01")
+	_, err := model.BindInviterByAffCode(targetT2.Id, "TT02")
 	assert.ErrorIs(t, err, model.ErrInviterBindSelfNotAllowed)
 
 	_, err = model.BindInviterByAffCode(targetOld.Id, "PR01")
@@ -914,9 +914,9 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	// Self-bind HTTP endpoint binds cleanly without triggering post_reply by default
 	wBind := httptest.NewRecorder()
 	cBind, _ := gin.CreateTestContext(wBind)
-	cBind.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/bind_inviter", strings.NewReader(`{"aff_code":"OT01"}`))
+	cBind.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/bind", strings.NewReader(`{"aff_code":"OT01"}`))
 	cBind.Set("id", targetT2.Id)
-	BindSelfInviter(cBind)
+	BindInviter(cBind)
 	require.Equal(t, http.StatusOK, wBind.Code)
 	var bindResp struct {
 		Success bool                    `json:"success"`

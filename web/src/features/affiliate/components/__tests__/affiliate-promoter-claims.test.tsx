@@ -82,12 +82,33 @@ describe('AffiliateCard self-bind and promoter declaration flows', () => {
               reversed_cents: 0,
               invited_count: 1,
               can_bind_inviter: true,
-              bind_grace_expires_at: Math.floor(Date.now() / 1000) + 3 * 86400,
+              inviter_bind_deadline: Math.floor(Date.now() / 1000) + 7500,
+              inviter_bind_remaining_seconds: 7500,
               can_claim_invitee: 1,
               daily_claims_used: 1,
               monthly_claims_used: 4,
               effective_daily_claim_limit: 20,
               effective_monthly_claim_limit: 200,
+            },
+          },
+        }
+      }
+      if (url === '/api/user/self') {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: 42,
+              username: 'promoter42',
+              display_name: 'Promoter 42',
+              role: 1,
+              status: 1,
+              quota: 0,
+              used_quota: 0,
+              request_count: 0,
+              group: 'default',
+              inviter_id: 7,
+              can_bind_inviter: false,
             },
           },
         }
@@ -124,11 +145,15 @@ describe('AffiliateCard self-bind and promoter declaration flows', () => {
     })
 
     const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
-      if (url === '/api/user/affiliate/bind_inviter') {
+      if (url === '/api/user/affiliate/bind') {
         return {
           data: {
             success: true,
-            data: { inviter_id: 7, inviter_name: 'Mentor' },
+            data: {
+              inviter_id: 7,
+              inviter_name: 'Mentor',
+              invitee_bonus_quota: 0,
+            },
           },
         }
       }
@@ -158,15 +183,20 @@ describe('AffiliateCard self-bind and promoter declaration flows', () => {
     expect(await screen.findByText('Al***')).toBeInTheDocument()
     expect(screen.getByText('Daily: 1 / 20')).toBeInTheDocument()
 
-    // Submit 7-day self-bind invitation code
-    const codeInput = screen.getByLabelText(
-      'Forgot to enter an invitation code?'
+    // Submit self-bind invitation code via BindInviterSection
+    const codeInput = screen.getByPlaceholderText(
+      'Enter invitation code or referral link'
     )
     await user.type(codeInput, 'MENTOR7')
-    await user.click(screen.getByRole('button', { name: 'Bind Inviter' }))
+    await user.click(screen.getByRole('button', { name: 'Bind' }))
+    const confirmButton = (
+      await screen.findAllByRole('button', { name: 'Bind' })
+    ).at(-1)
+    expect(confirmButton).toBeDefined()
+    if (confirmButton) await user.click(confirmButton)
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/api/user/affiliate/bind_inviter', {
+      expect(post).toHaveBeenCalledWith('/api/user/affiliate/bind', {
         aff_code: 'MENTOR7',
       })
     )

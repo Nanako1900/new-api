@@ -88,11 +88,9 @@ export async function manageAffiliate(
   requireServerSuccess(response.data)
 }
 
-export async function bindSelfInviter(
-  affCode: string
-): Promise<BindInviterResult> {
+export async function bindInviter(affCode: string): Promise<BindInviterResult> {
   const response = await api.post<Response<BindInviterResult>>(
-    '/api/user/affiliate/bind_inviter',
+    '/api/user/affiliate/bind',
     { aff_code: affCode }
   )
   return requireServerSuccess(response.data).data

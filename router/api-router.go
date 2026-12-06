@@ -133,6 +133,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/passkey", middleware.DisableCache(), controller.PasskeyDelete)
 				selfRoute.GET("/aff", controller.GetAffCode)
 				selfRoute.GET("/affiliate", controller.GetAffiliate)
+				selfRoute.POST("/affiliate/bind", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("affiliate-bind"), controller.BindInviter)
 				selfRoute.GET("/affiliate/history", controller.GetAffiliateHistory)
 				selfRoute.GET("/affiliate/invitees", controller.GetSelfAffiliateInvitees)
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
@@ -170,9 +171,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/cache_subsidy", controller.GetUserCacheSubsidies)
 				selfRoute.POST("/cache_subsidy/claim", middleware.UserCriticalRateLimit("cache_subsidy"), middleware.CaptchaGate(middleware.CaptchaScopeCacheSubsidy), controller.ClaimUserCacheSubsidy)
 
-				// Registration & activity bonuses and bidirectional referral claims
+				// Registration & activity bonuses and promoter referral claims
 				selfRoute.GET("/bonuses", controller.GetSelfBonuses)
-				selfRoute.POST("/affiliate/bind_inviter", middleware.UserCriticalRateLimit("affiliate-bind-inviter"), controller.BindSelfInviter)
 				selfRoute.POST("/affiliate/claims", middleware.UserCriticalRateLimit("affiliate-promoter-claim"), controller.ClaimAffiliateInvitee)
 				selfRoute.GET("/affiliate/claims", controller.GetSelfAffiliateClaims)
 

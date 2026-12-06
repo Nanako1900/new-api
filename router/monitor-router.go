@@ -29,6 +29,10 @@ func SetMonitorRouter(router *gin.Engine) {
 		authRoute.POST("/logout", controller.MonitorLogout)
 	}
 
+	// Confidential server-to-server code exchange for cross-site companion
+	// backends authenticated with MONITOR_CLIENT_SECRET + PKCE (no browser Origin).
+	monitorRoute.POST("/auth/exchange", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.AnonymousRequestBodyLimit(), controller.MonitorExchange)
+
 	// The stream must stay outside gzip: gin-contrib/gzip does not flush.
 	monitorRoute.GET("/stream", middleware.MonitorAuth(), controller.MonitorStream)
 

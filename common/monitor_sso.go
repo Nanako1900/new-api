@@ -33,8 +33,12 @@ var (
 	MonitorRedirectURIs []string
 	// MonitorOrigins are the origins of MonitorRedirectURIs: the only origins
 	// granted CORS on the monitor API.
-	MonitorOrigins    []string
-	MonitorSessionTTL = time.Duration(DefaultMonitorSessionTTLHours) * time.Hour
+	MonitorOrigins []string
+	// MonitorClientSecret enables server-to-server confidential code exchange
+	// (POST /api/monitor/auth/exchange) for trusted cross-site backends such as
+	// companion consoles hosted on a different registrable domain.
+	MonitorClientSecret string
+	MonitorSessionTTL   = time.Duration(DefaultMonitorSessionTTLHours) * time.Hour
 	// MonitorStreamMaxPerUser and MonitorStreamMaxPerNode bound the live
 	// monitor streams one node serves, per user and in total.
 	MonitorStreamMaxPerUser = DefaultMonitorStreamMaxPerUser
@@ -55,6 +59,7 @@ func InitMonitorSSOSettings() error {
 	MonitorSSOEnabled = false
 	MonitorRedirectURIs = nil
 	MonitorOrigins = nil
+	MonitorClientSecret = ""
 
 	ttlHours := positiveUserSessionEnv("MONITOR_SESSION_TTL_HOURS", DefaultMonitorSessionTTLHours)
 	if maxHours := int(MonitorSessionMaxTTL / time.Hour); ttlHours > maxHours {
@@ -94,6 +99,7 @@ func InitMonitorSSOSettings() error {
 
 	MonitorRedirectURIs = redirectURIs
 	MonitorOrigins = origins
+	MonitorClientSecret = strings.TrimSpace(os.Getenv("MONITOR_CLIENT_SECRET"))
 	MonitorSSOEnabled = true
 	return nil
 }

@@ -17,11 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Ticket } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { Button } from '@/components/ui/button'
+import { BindInviterDialog } from '@/features/affiliate/components/bind-inviter-dialog'
+import { useBindInviterCountdown } from '@/features/affiliate/hooks/use-bind-inviter-countdown'
+import { formatBindRemainingTime } from '@/features/affiliate/lib/form'
 import { useAffiliate } from '@/features/wallet/hooks/use-affiliate'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -30,9 +36,18 @@ import { useAuthStore } from '@/stores/auth-store'
  * patch glow. Transfers stay on the wallet page.
  */
 export function MeowInviteCard() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const user = useAuthStore((state) => state.auth.user)
   const { affiliateLink, loading } = useAffiliate()
+  const [bindDialogOpen, setBindDialogOpen] = useState(false)
+
+  const canBind = user?.can_bind_inviter === true
+  const remaining = useBindInviterCountdown(
+    canBind,
+    user?.inviter_bind_remaining_seconds
+  )
+  const remainingLabel = formatBindRemainingTime(remaining, t, locale)
 
   const stats = [
     [t('Invites'), String(user?.aff_count ?? 0)],
@@ -71,6 +86,25 @@ export function MeowInviteCard() {
           </div>
         ))}
       </dl>
+      {canBind && remaining > 0 && (
+        <Button
+          type='button'
+          variant='secondary'
+          size='sm'
+          className='h-9 w-full justify-between rounded-xl px-3 text-xs font-semibold'
+          onClick={() => setBindDialogOpen(true)}
+        >
+          <span className='inline-flex items-center gap-1.5 truncate'>
+            <Ticket className='size-3.5 shrink-0' aria-hidden='true' />
+            <span className='truncate'>{t('Bind invitation code')}</span>
+          </span>
+          {remainingLabel && (
+            <span className='text-muted-foreground shrink-0 font-normal tabular-nums'>
+              {remainingLabel}
+            </span>
+          )}
+        </Button>
+      )}
       <CopyButton
         value={affiliateLink}
         variant='outline'
@@ -81,6 +115,15 @@ export function MeowInviteCard() {
       >
         {loading ? t('Loading...') : t('Copy referral link')}
       </CopyButton>
+      {canBind && (
+        <BindInviterDialog
+          open={bindDialogOpen}
+          onOpenChange={setBindDialogOpen}
+          inviterId={user?.inviter_id}
+          canBind={canBind}
+          remainingSeconds={remaining}
+        />
+      )}
     </div>
   )
 }

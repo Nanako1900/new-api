@@ -85,33 +85,6 @@ func GetSelfBonuses(c *gin.Context) {
 	common.ApiSuccess(c, overview)
 }
 
-// BindSelfInviter lets a user without an inviter backfill their inviter by
-// aff_code within the configured grace period.
-func BindSelfInviter(c *gin.Context) {
-	userID := c.GetInt("id")
-	if userID <= 0 {
-		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized, invalid user info"))
-		return
-	}
-	var req struct {
-		AffCode string `json:"aff_code"`
-	}
-	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-	result, err := model.BindInviterByAffCode(userID, req.AffCode)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	recordUserSecurityAudit(c, userID, "affiliate.self_bind", map[string]any{
-		"inviter_id":    result.InviterID,
-		"reward_status": result.RewardState,
-	})
-	common.ApiSuccess(c, result)
-}
-
 // ClaimAffiliateInvitee lets an authorized promoter declare an invitee's user
 // ID to backfill referral attribution (within grace period) and trigger the
 // unified post_reply reward.

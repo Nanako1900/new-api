@@ -44,6 +44,10 @@ export interface AuthUser {
   aff_quota?: number
   aff_history_quota?: number
   inviter_id?: number
+  created_at?: number
+  can_bind_inviter?: boolean
+  inviter_bind_deadline?: number
+  inviter_bind_remaining_seconds?: number
   github_id?: string
   discord_id?: string
   oidc_id?: string
