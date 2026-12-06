@@ -97,11 +97,16 @@ export function useRiskProfileColumns(
       {
         id: 'level',
         header: t('Level'),
-        size: 170,
+        size: 210,
         cell: ({ row }) => {
+          const profile = row.original
           const level = levelPresentation(
-            shadow ? row.original.shadow_level : row.original.level
+            shadow ? profile.shadow_level : profile.level
           )
+          const lockUntil = profile.watch_locked_until ?? 0
+          const probationUntil = profile.probation_until ?? 0
+          const estimatedNormalAt = profile.estimated_normal_at ?? 0
+          const escalations = profile.escalation_count ?? 0
           return (
             <div className='space-y-1'>
               <div className='flex flex-wrap gap-1'>
@@ -110,21 +115,71 @@ export function useRiskProfileColumns(
                   variant={level.variant}
                   copyable={false}
                 />
-                {shadow && row.original.would_block && (
+                {shadow && profile.would_block && (
                   <StatusBadge
                     label={t('Would block')}
                     variant='danger'
                     copyable={false}
                   />
                 )}
+                {!shadow && profile.in_probation && (
+                  <StatusBadge
+                    label={t('Probation')}
+                    variant='info'
+                    copyable={false}
+                  />
+                )}
+                {!shadow && escalations > 1 && (
+                  <StatusBadge
+                    label={t('Escalations: {{times}}', {
+                      times: formatNumber(escalations, locale),
+                    })}
+                    variant='warning'
+                    copyable={false}
+                  />
+                )}
               </div>
+              {!shadow && profile.blocked && profile.blocked_reason && (
+                <div className='text-muted-foreground text-xs'>
+                  {blockedReasonText(t, profile.blocked_reason)}
+                </div>
+              )}
+              {!shadow && !profile.blocked && lockUntil > 0 && (
+                <div className='text-muted-foreground flex flex-wrap items-center gap-1 text-xs'>
+                  <span>{t('Locked until')}</span>
+                  <TimestampCell
+                    timestamp={lockUntil}
+                    locale={locale}
+                    justNowLabel={t('Just now')}
+                    className='inline'
+                  />
+                </div>
+              )}
               {!shadow &&
-                row.original.blocked &&
-                row.original.blocked_reason && (
-                  <div className='text-muted-foreground text-xs'>
-                    {blockedReasonText(t, row.original.blocked_reason)}
+                !profile.blocked &&
+                lockUntil === 0 &&
+                estimatedNormalAt > 0 && (
+                  <div className='text-muted-foreground flex flex-wrap items-center gap-1 text-xs'>
+                    <span>{t('Recovers')}</span>
+                    <TimestampCell
+                      timestamp={estimatedNormalAt}
+                      locale={locale}
+                      justNowLabel={t('Just now')}
+                      className='inline'
+                    />
                   </div>
                 )}
+              {!shadow && profile.in_probation && probationUntil > 0 && (
+                <div className='text-muted-foreground flex flex-wrap items-center gap-1 text-xs'>
+                  <span>{t('Probation ends')}</span>
+                  <TimestampCell
+                    timestamp={probationUntil}
+                    locale={locale}
+                    justNowLabel={t('Just now')}
+                    className='inline'
+                  />
+                </div>
+              )}
             </div>
           )
         },
@@ -133,15 +188,30 @@ export function useRiskProfileColumns(
       {
         id: 'score',
         header: shadow ? t('Shadow score') : t('Score'),
-        size: 100,
-        cell: ({ row }) => (
-          <span className='font-mono tabular-nums'>
-            {formatNumber(
-              shadow ? row.original.shadow_score : row.original.score,
-              locale
-            )}
-          </span>
-        ),
+        size: 120,
+        cell: ({ row }) => {
+          const profile = row.original
+          const halfLifeHours = profile.effective_half_life_hours ?? 0
+          const showScaledHalfLife =
+            !shadow && halfLifeHours > 0 && (profile.escalation_count ?? 0) > 1
+          return (
+            <div className='min-w-0'>
+              <span className='font-mono tabular-nums'>
+                {formatNumber(
+                  shadow ? profile.shadow_score : profile.score,
+                  locale
+                )}
+              </span>
+              {showScaledHalfLife && (
+                <div className='text-muted-foreground font-mono text-xs tabular-nums'>
+                  {t('Half-life {{hours}}h', {
+                    hours: formatNumber(halfLifeHours, locale),
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        },
         meta: { label: shadow ? t('Shadow score') : t('Score') },
       },
       {

@@ -52,13 +52,13 @@ func unreviewedRiskVerdict(skipped []string) contentsafety.RiskVerdict {
 // scoring its verdicts against the account in the background, so neither
 // adds latency to the request. A decision that changed the score is always
 // recorded, with the change. cfg is the configuration of the review plan.
-func recordScoredReview(entry model.ContentSafetyLog, categories, snippets []string, cfg operation_setting.ContentSafetySetting, verdicts []contentsafety.RiskVerdict) {
+func recordScoredReview(entry model.ContentSafetyLog, categories, snippets []string, cfg operation_setting.ContentSafetySetting, startedAt int64, verdicts []contentsafety.RiskVerdict) {
 	if len(verdicts) == 0 {
 		recordReview(entry, categories, snippets, cfg.PassLogPercent, recordContentSafetyLog)
 		return
 	}
 	gopool.Go(func() {
-		outcome := contentsafety.ScoreRisk(cfg, entry.UserId, entry.Mode == model.ContentSafetyModeShadow, verdicts)
+		outcome := contentsafety.ScoreRisk(cfg, entry.UserId, entry.Mode == model.ContentSafetyModeShadow, startedAt, verdicts)
 		entry.RiskDelta, entry.RiskScore = outcome.Delta, outcome.Score
 		if encoded, ok := encodeLogLists(entry, categories, snippets); ok {
 			model.RecordContentSafetyLog(encoded)
@@ -81,8 +81,9 @@ func recordFlaggedVerdicts(c *gin.Context, info *relaycommon.RelayInfo, plan *co
 	entry := contentSafetyLogEntry(c, info)
 	entry.Mode, entry.ReviewModel, entry.CacheHit = plan.mode, plan.cfg.ReviewModel, true
 	hits := plan.flagged
+	startedAt := plan.startedAt
 	gopool.Go(func() {
-		outcome := contentsafety.ScoreRisk(plan.cfg, entry.UserId, entry.Mode == model.ContentSafetyModeShadow, cachedRiskVerdicts(hits))
+		outcome := contentsafety.ScoreRisk(plan.cfg, entry.UserId, entry.Mode == model.ContentSafetyModeShadow, startedAt, cachedRiskVerdicts(hits))
 		var reviews []unitReview
 		for i, hit := range hits {
 			if sighted[i] || outcome.Counted[i] {

@@ -9106,6 +9106,26 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Must be at least the score half-life": "Doit être au moins égal à la demi-vie du score",
+    "Must be at most the watch threshold": "Doit être inférieur ou égal au seuil de surveillance",
+    "Watch exit threshold": "Seuil de sortie de surveillance",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "Un compte surveillé ne revient à la vérification en arrière-plan qu'une fois son score redescendu à cette valeur ou en dessous. Définissez 0 pour désactiver l'hystérésis.",
+    "Minimum watch lock (hours)": "Durée minimale de surveillance (heures)",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "Nombre minimal d’heures pendant lesquelles un compte surveillé reste en vérification synchrone avant de pouvoir revenir à la normale. Définissez 0 pour désactiver.",
+    "Post-watch probation (hours)": "Période probatoire après surveillance (heures)",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "Après la sortie de surveillance, tout nouveau verdict non sûr dans cette fenêtre renvoie immédiatement le compte en vérification synchrone. Définissez 0 pour désactiver.",
+    "Repeat escalation multiplier (%)": "Multiplicateur d'escalade répétée (%)",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "Multiplie la demi-vie et la durée de verrouillage de surveillance à chaque nouvelle escalade (150 = 1,5x, 100 désactive la mise à l’échelle).",
+    "Maximum half-life (hours)": "Demi-vie maximale (heures)",
+    "Upper cap on the scaled score half-life for repeat escalations.": "Plafond supérieur de la demi-vie du score mise à l’échelle en cas d’escalades répétées.",
+    "Repeat count reset window (days)": "Fenêtre de réinitialisation des récidives (jours)",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "Nombre de jours sans incident après le retour à la normale avant la réinitialisation à 0 du compteur d’escalades répétées.",
+    "Probation": "Probation",
+    "Escalations: {{times}}": "Escalades : {{times}}",
+    "Locked until": "Verrouillé jusqu'à",
+    "Recovers": "Retour normal",
+    "Probation ends": "Fin de probation",
+    "Half-life {{hours}}h": "Demi-vie {{hours}} h"
   }
 }

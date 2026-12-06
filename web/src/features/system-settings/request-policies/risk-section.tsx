@@ -166,6 +166,48 @@ export function RiskSection(props: RiskSectionProps) {
               )}
             />
             <ReviewNumberField
+              name='risk_watch_exit_threshold'
+              label={t('Watch exit threshold')}
+              description={t(
+                'A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.'
+              )}
+            />
+            <ReviewNumberField
+              name='risk_watch_lock_hours'
+              label={t('Minimum watch lock (hours)')}
+              description={t(
+                'Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.'
+              )}
+            />
+            <ReviewNumberField
+              name='risk_probation_hours'
+              label={t('Post-watch probation (hours)')}
+              description={t(
+                'After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.'
+              )}
+            />
+            <ReviewNumberField
+              name='risk_repeat_multiplier_percent'
+              label={t('Repeat escalation multiplier (%)')}
+              description={t(
+                'Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).'
+              )}
+            />
+            <ReviewNumberField
+              name='risk_max_half_life_hours'
+              label={t('Maximum half-life (hours)')}
+              description={t(
+                'Upper cap on the scaled score half-life for repeat escalations.'
+              )}
+            />
+            <ReviewNumberField
+              name='risk_repeat_reset_days'
+              label={t('Repeat count reset window (days)')}
+              description={t(
+                'Offense-free days after returning to normal before the repeat escalation count resets to 0.'
+              )}
+            />
+            <ReviewNumberField
               name='risk_restrict_threshold'
               label={t('Restrict threshold')}
               description={t(

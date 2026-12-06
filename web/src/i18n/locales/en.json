@@ -9106,6 +9106,26 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Must be at least the score half-life": "Must be at least the score half-life",
+    "Must be at most the watch threshold": "Must be at most the watch threshold",
+    "Watch exit threshold": "Watch exit threshold",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.",
+    "Minimum watch lock (hours)": "Minimum watch lock (hours)",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.",
+    "Post-watch probation (hours)": "Post-watch probation (hours)",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.",
+    "Repeat escalation multiplier (%)": "Repeat escalation multiplier (%)",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).",
+    "Maximum half-life (hours)": "Maximum half-life (hours)",
+    "Upper cap on the scaled score half-life for repeat escalations.": "Upper cap on the scaled score half-life for repeat escalations.",
+    "Repeat count reset window (days)": "Repeat count reset window (days)",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "Offense-free days after returning to normal before the repeat escalation count resets to 0.",
+    "Probation": "Probation",
+    "Escalations: {{times}}": "Escalations: {{times}}",
+    "Locked until": "Locked until",
+    "Recovers": "Recovers",
+    "Probation ends": "Probation ends",
+    "Half-life {{hours}}h": "Half-life {{hours}}h"
   }
 }

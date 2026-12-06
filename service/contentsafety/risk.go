@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	riskStateNamespace = "new-api:content_safety:risk_state:v1"
+	riskStateNamespace = "new-api:content_safety:risk_state:v2"
 	// riskStateTTL bounds how long a node acts on a state another node
 	// changed; every change deletes the shared entry at once.
 	riskStateTTL = 60 * time.Second
@@ -30,17 +30,23 @@ const (
 )
 
 // RiskState is what a request needs to know about an account's content risk
-// and age, read through one cache entry: the enforced score, the block and
-// trust flags, and when and with which role the account was created.
-// UserCreatedAt is 0 for an account without a registration time, which
-// callers read as an established account.
+// and age, read through one cache entry: the enforced score, watch hysteresis
+// and lock state, escalation count, the block and trust flags, and when and
+// with which role the account was created. UserCreatedAt is 0 for an account
+// without a registration time, which callers read as an established account.
 type RiskState struct {
-	Score         float64 `json:"score"`
-	ScoreAt       int64   `json:"score_at"`
-	Blocked       bool    `json:"blocked"`
-	Trusted       bool    `json:"trusted"`
-	UserCreatedAt int64   `json:"user_created_at"`
-	UserRole      int     `json:"user_role"`
+	Score                    float64 `json:"score"`
+	ScoreAt                  int64   `json:"score_at"`
+	Blocked                  bool    `json:"blocked"`
+	Trusted                  bool    `json:"trusted"`
+	WatchActive              bool    `json:"watch_active"`
+	WatchLockedUntil         int64   `json:"watch_locked_until"`
+	ProbationUntil           int64   `json:"probation_until"`
+	EscalationCount          int     `json:"escalation_count"`
+	EffectiveHalfLifeSeconds float64 `json:"effective_half_life_seconds"`
+	LastEventAt              int64   `json:"last_event_at"`
+	UserCreatedAt            int64   `json:"user_created_at"`
+	UserRole                 int     `json:"user_role"`
 }
 
 var (
@@ -89,8 +95,20 @@ func LoadRiskState(userId int) (RiskState, error) {
 	if err := model.DB.Model(&model.User{}).Where("id = ?", userId).Select("COALESCE(created_at, 0) AS created_at", "role").Scan(&account).Error; err != nil {
 		return RiskState{}, err
 	}
-	state := RiskState{Score: profile.Score, ScoreAt: profile.ScoreAt, Blocked: profile.Blocked, Trusted: profile.Trusted,
-		UserCreatedAt: account.CreatedAt, UserRole: account.Role}
+	state := RiskState{
+		Score:                    profile.Score,
+		ScoreAt:                  profile.ScoreAt,
+		Blocked:                  profile.Blocked,
+		Trusted:                  profile.Trusted,
+		WatchActive:              profile.WatchActive,
+		WatchLockedUntil:         profile.WatchLockedUntil,
+		ProbationUntil:           profile.ProbationUntil,
+		EscalationCount:          profile.EscalationCount,
+		EffectiveHalfLifeSeconds: profile.EffectiveHalfLifeSeconds,
+		LastEventAt:              profile.LastEventAt,
+		UserCreatedAt:            account.CreatedAt,
+		UserRole:                 account.Role,
+	}
 	if err := cache.SetWithTTL(key, state, riskStateTTL); err != nil {
 		common.SysError(common.LogText("content risk state cache write failed: %s", err.Error()))
 	}
@@ -109,16 +127,43 @@ func ForgetRiskState(userId int) {
 // RiskThresholds converts the risk settings into the units profiles use.
 func RiskThresholds(cfg operation_setting.ContentSafetySetting) model.RiskThresholds {
 	return model.RiskThresholds{
-		HalfLifeSeconds: float64(cfg.RiskHalfLifeHours) * 3600,
-		Watch:           float64(cfg.RiskWatchThreshold),
-		Restrict:        float64(cfg.RiskRestrictThreshold),
-		Block:           float64(cfg.RiskBlockThreshold),
+		HalfLifeSeconds:    float64(cfg.RiskHalfLifeHours) * 3600,
+		MaxHalfLifeSeconds: float64(cfg.RiskMaxHalfLifeHours) * 3600,
+		Watch:              float64(cfg.RiskWatchThreshold),
+		WatchExit:          float64(cfg.RiskWatchExitThreshold),
+		WatchLockSeconds:   int64(cfg.RiskWatchLockHours) * 3600,
+		ProbationSeconds:   int64(cfg.RiskProbationHours) * 3600,
+		RepeatMultiplier:   float64(cfg.RiskRepeatMultiplierPercent) / 100,
+		RepeatResetSeconds: int64(cfg.RiskRepeatResetDays) * 86400,
+		Restrict:           float64(cfg.RiskRestrictThreshold),
+		Block:              float64(cfg.RiskBlockThreshold),
+	}
+}
+
+func (s RiskState) profile() model.UserRiskProfile {
+	return model.UserRiskProfile{
+		Score:                    s.Score,
+		ScoreAt:                  s.ScoreAt,
+		Blocked:                  s.Blocked,
+		Trusted:                  s.Trusted,
+		WatchActive:              s.WatchActive,
+		WatchLockedUntil:         s.WatchLockedUntil,
+		ProbationUntil:           s.ProbationUntil,
+		EscalationCount:          s.EscalationCount,
+		EffectiveHalfLifeSeconds: s.EffectiveHalfLifeSeconds,
+		LastEventAt:              s.LastEventAt,
 	}
 }
 
 // Level is the enforced risk level of the state at now.
 func (s RiskState) Level(now int64, thresholds model.RiskThresholds) string {
-	return model.RiskLevelOf(model.DecayedRiskScore(s.Score, s.ScoreAt, now, thresholds.HalfLifeSeconds), s.Blocked, thresholds)
+	return s.profile().Level(now, thresholds)
+}
+
+// InProbation reports whether the account has exited watch back to normal and
+// is inside its post-watch probation window.
+func (s RiskState) InProbation(now int64, thresholds model.RiskThresholds) bool {
+	return s.profile().InProbation(now, thresholds)
 }
 
 // RiskVerdict is a non-safe verdict that counts toward the risk of the
@@ -142,8 +187,9 @@ type RiskOutcome struct {
 // and notifies administrators when one restricts or blocks the account or
 // hits a zero-tolerance category. cfg is the bounded configuration the
 // review was planned with. Shadow, and every verdict on a trusted account,
-// scores the shadow score. Root accounts are never scored.
-func ScoreRisk(cfg operation_setting.ContentSafetySetting, userId int, shadow bool, verdicts []RiskVerdict) RiskOutcome {
+// scores the shadow score. Root accounts are never scored. startedAt, when
+// non-zero, drops stale reviews that began before an admin reset.
+func ScoreRisk(cfg operation_setting.ContentSafetySetting, userId int, shadow bool, startedAt int64, verdicts []RiskVerdict) RiskOutcome {
 	outcome := RiskOutcome{Counted: make([]bool, len(verdicts))}
 	if len(verdicts) == 0 {
 		return outcome
@@ -169,10 +215,13 @@ func ScoreRisk(cfg operation_setting.ContentSafetySetting, userId int, shadow bo
 			points = cfg.RiskPointsUnsafe
 		}
 		event := model.RiskEvent{UserId: userId, Shadow: shadow, Unsafe: verdict.Unsafe, Points: points, Category: verdict.Category,
-			ZeroTolerance: verdict.Unsafe && slices.Contains(zeroTolerance, verdict.Category), Now: common.GetTimestamp(), Thresholds: thresholds}
+			ZeroTolerance: verdict.Unsafe && slices.Contains(zeroTolerance, verdict.Category), Now: common.GetTimestamp(), StartedAt: startedAt, Thresholds: thresholds}
 		result, err := model.RecordRiskEvent(event)
 		if err != nil {
 			common.SysError(common.LogText("content risk event of user %d failed: %s", userId, err.Error()))
+			continue
+		}
+		if result.Stale {
 			continue
 		}
 		ForgetRiskState(userId)

@@ -13,34 +13,66 @@ import (
 )
 
 // contentRiskProfileItem is one account's content risk as administrators
-// see it: scores decayed to now, the levels they give, and the flags.
+// see it: scores decayed to now, the levels they give, hysteresis/lock and
+// probation state, and the flags.
 type contentRiskProfileItem struct {
-	UserId             int     `json:"user_id"`
-	Username           string  `json:"username"`
-	Score              float64 `json:"score"`
-	Level              string  `json:"level"`
-	ShadowScore        float64 `json:"shadow_score"`
-	ShadowLevel        string  `json:"shadow_level"`
-	WouldBlock         bool    `json:"would_block"`
-	Blocked            bool    `json:"blocked"`
-	BlockedAt          int64   `json:"blocked_at"`
-	BlockedReason      string  `json:"blocked_reason"`
-	Trusted            bool    `json:"trusted"`
-	UnsafeCount        int     `json:"unsafe_count"`
-	ControversialCount int     `json:"controversial_count"`
-	LastEventAt        int64   `json:"last_event_at"`
-	UpdatedAt          int64   `json:"updated_at"`
+	UserId                 int     `json:"user_id"`
+	Username               string  `json:"username"`
+	Score                  float64 `json:"score"`
+	Level                  string  `json:"level"`
+	ShadowScore            float64 `json:"shadow_score"`
+	ShadowLevel            string  `json:"shadow_level"`
+	WouldBlock             bool    `json:"would_block"`
+	Blocked                bool    `json:"blocked"`
+	BlockedAt              int64   `json:"blocked_at"`
+	BlockedReason          string  `json:"blocked_reason"`
+	Trusted                bool    `json:"trusted"`
+	UnsafeCount            int     `json:"unsafe_count"`
+	ControversialCount     int     `json:"controversial_count"`
+	LastEventAt            int64   `json:"last_event_at"`
+	UpdatedAt              int64   `json:"updated_at"`
+	WatchActive            bool    `json:"watch_active"`
+	WatchLockedUntil       int64   `json:"watch_locked_until"`
+	ProbationUntil         int64   `json:"probation_until"`
+	InProbation            bool    `json:"in_probation"`
+	EscalationCount        int     `json:"escalation_count"`
+	EffectiveHalfLifeHours float64 `json:"effective_half_life_hours"`
+	EstimatedNormalAt      int64   `json:"estimated_normal_at"`
 }
 
 func newContentRiskProfileItem(profile model.UserRiskProfile, username string, now int64, thresholds model.RiskThresholds) contentRiskProfileItem {
 	round := func(score float64) float64 { return math.Round(score*100) / 100 }
+	level := profile.Level(now, thresholds)
+	watchActive := level == model.RiskLevelWatch || level == model.RiskLevelRestrict
+	watchLockedUntil := int64(0)
+	if watchActive && profile.WatchLockedUntil > now {
+		watchLockedUntil = profile.WatchLockedUntil
+	}
+	inProbation := profile.InProbation(now, thresholds)
+	probationUntil := int64(0)
+	if inProbation {
+		probationUntil = profile.EffectiveProbationUntil(thresholds)
+	}
+	escalationCount := profile.EffectiveEscalationCount(now, thresholds)
+	effectiveHalfLifeHours := 0.0
+	if profile.Score > 0 || profile.WatchActive || escalationCount > 0 {
+		halfLifeSec := profile.EffectiveHalfLife(thresholds)
+		if escalationCount == 0 && thresholds.HalfLifeSeconds > 0 {
+			halfLifeSec = thresholds.HalfLifeSeconds
+		}
+		effectiveHalfLifeHours = round(halfLifeSec / 3600)
+	}
 	return contentRiskProfileItem{
 		UserId: profile.UserId, Username: username,
-		Score: round(profile.ScoreNow(now, thresholds)), Level: profile.Level(now, thresholds),
+		Score: round(profile.ScoreNow(now, thresholds)), Level: level,
 		ShadowScore: round(profile.ShadowScoreNow(now, thresholds)), ShadowLevel: profile.ShadowLevel(now, thresholds),
 		WouldBlock: profile.WouldBlock(now, thresholds), Blocked: profile.Blocked, BlockedAt: profile.BlockedAt,
 		BlockedReason: profile.BlockedReason, Trusted: profile.Trusted, UnsafeCount: profile.UnsafeCount,
 		ControversialCount: profile.ControversialCount, LastEventAt: profile.LastEventAt, UpdatedAt: profile.UpdatedAt,
+		WatchActive: watchActive, WatchLockedUntil: watchLockedUntil, ProbationUntil: probationUntil,
+		InProbation: inProbation, EscalationCount: escalationCount,
+		EffectiveHalfLifeHours: effectiveHalfLifeHours,
+		EstimatedNormalAt:      profile.EstimatedNormalAt(now, thresholds),
 	}
 }
 

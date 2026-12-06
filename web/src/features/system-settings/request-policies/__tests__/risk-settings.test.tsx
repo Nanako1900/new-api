@@ -208,3 +208,55 @@ it('in shadow mode the section says that no account is restricted', async () => 
     )
   ).toBeVisible()
 })
+
+it('a watch exit threshold above the watch threshold blocks the save and explains why', async () => {
+  const save = await renderRiskSection()
+  setNumber('Watch exit threshold', '25')
+  await userEvent.click(save)
+  expect(
+    await screen.findByText('Must be at most the watch threshold')
+  ).toBeVisible()
+  expect(
+    screen.getByRole('spinbutton', { name: 'Watch exit threshold' })
+  ).toHaveAttribute('aria-invalid', 'true')
+  expect(api.patch).not.toHaveBeenCalled()
+})
+
+it('a max half-life below the score half-life blocks the save and explains why', async () => {
+  const save = await renderRiskSection()
+  setNumber('Maximum half-life (hours)', '100')
+  await userEvent.click(save)
+  expect(
+    await screen.findByText('Must be at least the score half-life')
+  ).toBeVisible()
+  expect(
+    screen.getByRole('spinbutton', { name: 'Maximum half-life (hours)' })
+  ).toHaveAttribute('aria-invalid', 'true')
+  expect(api.patch).not.toHaveBeenCalled()
+})
+
+it('changing hysteresis, lock, probation, and repeat options writes only those options', async () => {
+  const save = await renderRiskSection()
+  setNumber('Watch exit threshold', '12')
+  setNumber('Minimum watch lock (hours)', '36')
+  setNumber('Post-watch probation (hours)', '72')
+  setNumber('Repeat escalation multiplier (%)', '200')
+  setNumber('Maximum half-life (hours)', '960')
+  setNumber('Repeat count reset window (days)', '45')
+  await userEvent.click(save)
+  await waitFor(() =>
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+      '/api/option/request_policy',
+      {
+        options: {
+          'content_safety_setting.risk_watch_exit_threshold': '12',
+          'content_safety_setting.risk_watch_lock_hours': '36',
+          'content_safety_setting.risk_probation_hours': '72',
+          'content_safety_setting.risk_repeat_multiplier_percent': '200',
+          'content_safety_setting.risk_max_half_life_hours': '960',
+          'content_safety_setting.risk_repeat_reset_days': '45',
+        },
+      }
+    )
+  )
+})
