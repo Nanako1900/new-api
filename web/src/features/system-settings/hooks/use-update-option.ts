@@ -85,17 +85,6 @@ export function useUpdateOption() {
           queryClient.invalidateQueries({ queryKey: ['checkin-leaderboard'] })
         }
 
-        if (
-          variables.key === 'checkin_setting.enabled' ||
-          variables.key === 'checkin_setting.min_quota' ||
-          variables.key === 'checkin_setting.max_quota' ||
-          variables.key === 'checkin_setting.tiered_enabled' ||
-          variables.key === 'checkin_setting.threshold_quota' ||
-          variables.key === 'checkin_setting.pity_count'
-        ) {
-          queryClient.invalidateQueries({ queryKey: ['checkin-status'] })
-        }
-
         toast.success(i18next.t('Setting updated successfully'))
       } else {
         handleServerError(data, i18next.t('Failed to update setting'))

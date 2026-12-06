@@ -268,27 +268,22 @@ func TestUserCheckinTieredPityAndStats(t *testing.T) {
 
 	beforeStats, err := GetUserCheckinStats(user.Id, now.Format("2006-01"))
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), beforeStats["pity_misses"])
-	assert.Equal(t, 1, beforeStats["pity_remaining"])
-	assert.Equal(t, true, beforeStats["next_guaranteed"])
+	assert.NotContains(t, beforeStats, "pity_misses")
+	assert.NotContains(t, beforeStats, "pity_remaining")
+	assert.NotContains(t, beforeStats, "next_guaranteed")
 
-	outcome, err := UserCheckin(user.Id)
+	checkin, err := UserCheckin(user.Id)
 	require.NoError(t, err)
-	require.NotNil(t, outcome)
-	require.NotNil(t, outcome.Checkin)
-	assert.True(t, outcome.IsHighTier)
-	assert.True(t, outcome.PityTriggered)
-	assert.Greater(t, outcome.Checkin.QuotaAwarded, settingPtr.ThresholdQuota)
-	assert.LessOrEqual(t, outcome.Checkin.QuotaAwarded, settingPtr.MaxQuota)
+	require.NotNil(t, checkin)
+	assert.Greater(t, checkin.QuotaAwarded, settingPtr.ThresholdQuota)
+	assert.LessOrEqual(t, checkin.QuotaAwarded, settingPtr.MaxQuota)
 
 	var updatedUser User
 	require.NoError(t, DB.First(&updatedUser, user.Id).Error)
-	assert.Equal(t, 1000+outcome.Checkin.QuotaAwarded, updatedUser.Quota)
+	assert.Equal(t, 1000+checkin.QuotaAwarded, updatedUser.Quota)
 
 	// After a high-tier hit, pity misses reset to 0.
-	afterStats, err := GetUserCheckinStats(user.Id, now.Format("2006-01"))
+	afterMisses, err := getUserCheckinMissesSinceHigh(user.Id, settingPtr.ThresholdQuota)
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), afterStats["pity_misses"])
-	assert.Equal(t, 4, afterStats["pity_remaining"])
-	assert.Equal(t, false, afterStats["next_guaranteed"])
+	assert.Equal(t, int64(0), afterMisses)
 }
