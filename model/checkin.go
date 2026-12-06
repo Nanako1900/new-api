@@ -177,13 +177,6 @@ func HasCheckedInToday(userId int) (bool, error) {
 	return count > 0, err
 }
 
-// CheckinOutcome describes a completed check-in and how its reward was rolled.
-type CheckinOutcome struct {
-	*Checkin
-	IsHighTier    bool
-	PityTriggered bool
-}
-
 type checkinRewardResult struct {
 	QuotaAwarded  int
 	IsHighTier    bool
@@ -255,7 +248,7 @@ func getUserCheckinMissesSinceHigh(userId int, thresholdQuota int) (int64, error
 // UserCheckin 执行用户签到
 // MySQL 和 PostgreSQL 使用事务保证原子性
 // SQLite 不支持嵌套事务，使用顺序操作 + 手动回滚
-func UserCheckin(userId int) (*CheckinOutcome, error) {
+func UserCheckin(userId int) (*Checkin, error) {
 	setting := *operation_setting.GetCheckinSetting()
 	if !setting.Enabled {
 		return nil, common.NewMessage("Check-in feature is not enabled")
@@ -302,11 +295,7 @@ func UserCheckin(userId int) (*CheckinOutcome, error) {
 		return nil, err
 	}
 	invalidateCheckinLeaderboardIfAffected(today, quotaAwarded)
-	return &CheckinOutcome{
-		Checkin:       result,
-		IsHighTier:    reward.IsHighTier,
-		PityTriggered: reward.PityTriggered,
-	}, nil
+	return result, nil
 }
 
 // userCheckinWithTransaction 使用事务执行签到（适用于 MySQL 和 PostgreSQL）
@@ -387,26 +376,13 @@ func GetUserCheckinStats(userId int, month string) (map[string]any, error) {
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Count(&totalCheckins)
 	DB.Model(&Checkin{}).Where("user_id = ?", userId).Select("COALESCE(SUM(quota_awarded), 0)").Scan(&totalQuota)
 
-	result := map[string]any{
+	return map[string]any{
 		"total_quota":      totalQuota,      // 所有时间累计获得的额度
 		"total_checkins":   totalCheckins,   // 所有时间累计签到次数
 		"checkin_count":    len(records),    // 本月签到次数
 		"checked_in_today": hasCheckedToday, // 今天是否已签到
 		"records":          checkinRecords,  // 本月签到记录详情（不含id和user_id）
-	}
-
-	setting := *operation_setting.GetCheckinSetting()
-	if setting.IsTieredActive() && setting.PityCount > 0 {
-		misses, missErr := getUserCheckinMissesSinceHigh(userId, setting.ThresholdQuota)
-		if missErr != nil {
-			return nil, missErr
-		}
-		result["pity_misses"] = misses
-		result["pity_remaining"] = max(1, setting.PityCount-int(misses))
-		result["next_guaranteed"] = misses >= int64(setting.PityCount-1)
-	}
-
-	return result, nil
+	}, nil
 }
 
 // GetDailyCheckinLeaderboard returns today's top check-in reward earners and the
