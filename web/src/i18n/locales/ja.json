@@ -9106,6 +9106,26 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "Must be at least the score half-life": "スコアの半減期以上にする必要があります",
+    "Must be at most the watch threshold": "監視しきい値以下にする必要があります",
+    "Watch exit threshold": "監視解除しきい値",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "監視中のアカウントは、スコアがこの値以下に減衰して初めてバックグラウンドレビューに戻ります。0 にするとヒステリシスを無効にします。",
+    "Minimum watch lock (hours)": "最小監視ロック時間（時間）",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "監視状態に入ったアカウントが通常に戻る前に同期レビューを維持する最小時間です。0 にすると無効になります。",
+    "Post-watch probation (hours)": "監視解除後の保護観察期間（時間）",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "監視解除後、この期間内に再び安全以外の判定が出た場合、アカウントは即座に同期レビューへ戻ります。0 にすると無効になります。",
+    "Repeat escalation multiplier (%)": "再発エスカレーション倍率（%）",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "監視への再エスカレーションごとに半減期と監視ロック時間をこの割合で乗算します（150 = 1.5倍、100 で無効）。",
+    "Maximum half-life (hours)": "最大半減期（時間）",
+    "Upper cap on the scaled score half-life for repeat escalations.": "再発エスカレーション時に延長されるスコア半減期の上限です。",
+    "Repeat count reset window (days)": "再発カウントリセット期間（日）",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "通常状態に戻ってから違反なしでこの日数が経過すると、再発エスカレーション回数が 0 にリセットされます。",
+    "Probation": "保護観察",
+    "Escalations: {{times}}": "エスカレーション: {{times}}回",
+    "Locked until": "ロック期限",
+    "Recovers": "回復予定",
+    "Probation ends": "観察終了",
+    "Half-life {{hours}}h": "半減期 {{hours}}時間"
   }
 }

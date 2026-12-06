@@ -9106,6 +9106,26 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Must be at least the score half-life": "Должно быть не меньше периода полураспада оценки",
+    "Must be at most the watch threshold": "Не должно превышать порог наблюдения",
+    "Watch exit threshold": "Порог выхода из наблюдения",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "Аккаунт под наблюдением возвращается к фоновой проверке только после снижения оценки до этого значения или ниже. Укажите 0, чтобы отключить гистерезис.",
+    "Minimum watch lock (hours)": "Минимальная блокировка наблюдения (часы)",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "Минимальное число часов, в течение которых аккаунт под наблюдением остаётся на синхронной проверке перед восстановлением. Укажите 0 для отключения.",
+    "Post-watch probation (hours)": "Испытательный срок после наблюдения (часы)",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "После выхода из наблюдения любой новый небезопасный вердикт в этом окне немедленно возвращает аккаунт к синхронной проверке. Укажите 0 для отключения.",
+    "Repeat escalation multiplier (%)": "Множитель повторного обострения (%)",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "Умножает период полураспада и длительность блокировки наблюдения при каждом повторном переходе под наблюдение (150 = 1,5x, 100 отключает масштабирование).",
+    "Maximum half-life (hours)": "Максимальный период полураспада (часы)",
+    "Upper cap on the scaled score half-life for repeat escalations.": "Верхний предел увеличенного периода полураспада оценки при повторных обострениях.",
+    "Repeat count reset window (days)": "Окно сброса счётчика повторов (дни)",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "Число дней без нарушений после возврата в обычный режим, после которого счётчик повторных обострений сбрасывается в 0.",
+    "Probation": "Испытательный срок",
+    "Escalations: {{times}}": "Обострения: {{times}}",
+    "Locked until": "Заблокировано до",
+    "Recovers": "Восстановление",
+    "Probation ends": "Конец срока",
+    "Half-life {{hours}}h": "Полураспад {{hours}} ч"
   }
 }

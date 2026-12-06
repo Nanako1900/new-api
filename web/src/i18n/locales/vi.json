@@ -9106,6 +9106,26 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Must be at least the score half-life": "Phải lớn hơn hoặc bằng chu kỳ bán rã điểm",
+    "Must be at most the watch threshold": "Không được vượt quá ngưỡng theo dõi",
+    "Watch exit threshold": "Ngưỡng thoát theo dõi",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "Tài khoản đang theo dõi chỉ quay lại kiểm duyệt nền khi điểm suy giảm xuống bằng hoặc thấp hơn mức này. Đặt 0 để tắt vùng trễ.",
+    "Minimum watch lock (hours)": "Thời gian khóa theo dõi tối thiểu (giờ)",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "Số giờ tối thiểu tài khoản đang theo dõi phải ở chế độ kiểm duyệt đồng bộ trước khi phục hồi. Đặt 0 để tắt.",
+    "Post-watch probation (hours)": "Thời gian thử thách sau theo dõi (giờ)",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "Sau khi rời chế độ theo dõi, bất kỳ kết quả không an toàn nào trong khoảng thời gian này sẽ lập tức đưa tài khoản trở lại kiểm duyệt đồng bộ. Đặt 0 để tắt.",
+    "Repeat escalation multiplier (%)": "Hệ số tăng bậc tái phạm (%)",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "Nhân chu kỳ bán rã và thời gian khóa theo dõi cho mỗi lần tái phạm nâng mức theo dõi (150 = 1,5x, 100 để tắt).",
+    "Maximum half-life (hours)": "Chu kỳ bán rã tối đa (giờ)",
+    "Upper cap on the scaled score half-life for repeat escalations.": "Giới hạn trên cho chu kỳ bán rã điểm đã được nhân lên khi tái phạm.",
+    "Repeat count reset window (days)": "Cửa sổ đặt lại số lần tái phạm (ngày)",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "Số ngày không vi phạm sau khi trở lại bình thường trước khi số lần nâng mức tái phạm được đặt lại về 0.",
+    "Probation": "Thử thách",
+    "Escalations: {{times}}": "Nâng mức: {{times}} lần",
+    "Locked until": "Khóa đến",
+    "Recovers": "Dự kiến phục hồi",
+    "Probation ends": "Hết thử thách",
+    "Half-life {{hours}}h": "Bán rã {{hours}} giờ"
   }
 }

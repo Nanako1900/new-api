@@ -60,6 +60,11 @@ export function createRiskSchema(t: TFunction, locale: string | undefined) {
           locale,
           'risk_half_life_hours'
         ),
+        risk_max_half_life_hours: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_max_half_life_hours'
+        ),
         risk_points_unsafe: contentSafetyIntegerSchema(
           t,
           locale,
@@ -75,6 +80,31 @@ export function createRiskSchema(t: TFunction, locale: string | undefined) {
           t,
           locale,
           'risk_watch_threshold'
+        ),
+        risk_watch_exit_threshold: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_watch_exit_threshold'
+        ),
+        risk_watch_lock_hours: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_watch_lock_hours'
+        ),
+        risk_probation_hours: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_probation_hours'
+        ),
+        risk_repeat_multiplier_percent: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_repeat_multiplier_percent'
+        ),
+        risk_repeat_reset_days: contentSafetyIntegerSchema(
+          t,
+          locale,
+          'risk_repeat_reset_days'
         ),
         risk_restrict_threshold: contentSafetyIntegerSchema(
           t,
@@ -94,7 +124,22 @@ export function createRiskSchema(t: TFunction, locale: string | undefined) {
         risk_notify_enabled: z.boolean(),
       })
       .superRefine((value, context) => {
-        // The backend requires watch < restrict < block.
+        // The backend requires watch_exit <= watch < restrict < block and
+        // max_half_life >= half_life.
+        if (value.risk_max_half_life_hours < value.risk_half_life_hours) {
+          context.addIssue({
+            code: 'custom',
+            path: ['risk_max_half_life_hours'],
+            message: t('Must be at least the score half-life'),
+          })
+        }
+        if (value.risk_watch_exit_threshold > value.risk_watch_threshold) {
+          context.addIssue({
+            code: 'custom',
+            path: ['risk_watch_exit_threshold'],
+            message: t('Must be at most the watch threshold'),
+          })
+        }
         if (value.risk_restrict_threshold <= value.risk_watch_threshold) {
           context.addIssue({
             code: 'custom',
@@ -120,6 +165,8 @@ export function riskFormValues(settings: ContentRiskSettings): RiskFormValues {
     content_safety_setting: {
       risk_half_life_hours:
         settings['content_safety_setting.risk_half_life_hours'],
+      risk_max_half_life_hours:
+        settings['content_safety_setting.risk_max_half_life_hours'],
       risk_points_unsafe: settings['content_safety_setting.risk_points_unsafe'],
       risk_points_controversial:
         settings['content_safety_setting.risk_points_controversial'],
@@ -127,6 +174,16 @@ export function riskFormValues(settings: ContentRiskSettings): RiskFormValues {
         settings['content_safety_setting.risk_zero_tolerance_categories'],
       risk_watch_threshold:
         settings['content_safety_setting.risk_watch_threshold'],
+      risk_watch_exit_threshold:
+        settings['content_safety_setting.risk_watch_exit_threshold'],
+      risk_watch_lock_hours:
+        settings['content_safety_setting.risk_watch_lock_hours'],
+      risk_probation_hours:
+        settings['content_safety_setting.risk_probation_hours'],
+      risk_repeat_multiplier_percent:
+        settings['content_safety_setting.risk_repeat_multiplier_percent'],
+      risk_repeat_reset_days:
+        settings['content_safety_setting.risk_repeat_reset_days'],
       risk_restrict_threshold:
         settings['content_safety_setting.risk_restrict_threshold'],
       risk_block_threshold:

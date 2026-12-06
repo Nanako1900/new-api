@@ -68,10 +68,16 @@ type ContentSafetySetting struct {
 	// Per-account risk score. Verdicts add points that halve every
 	// RiskHalfLifeHours; the levels act only when ReviewMode is enforce.
 	RiskHalfLifeHours           int    `json:"risk_half_life_hours"`
+	RiskMaxHalfLifeHours        int    `json:"risk_max_half_life_hours"`
 	RiskPointsUnsafe            int    `json:"risk_points_unsafe"`
 	RiskPointsControversial     int    `json:"risk_points_controversial"`
 	RiskZeroToleranceCategories string `json:"risk_zero_tolerance_categories"`
 	RiskWatchThreshold          int    `json:"risk_watch_threshold"`
+	RiskWatchExitThreshold      int    `json:"risk_watch_exit_threshold"`
+	RiskWatchLockHours          int    `json:"risk_watch_lock_hours"`
+	RiskProbationHours          int    `json:"risk_probation_hours"`
+	RiskRepeatMultiplierPercent int    `json:"risk_repeat_multiplier_percent"`
+	RiskRepeatResetDays         int    `json:"risk_repeat_reset_days"`
 	RiskRestrictThreshold       int    `json:"risk_restrict_threshold"`
 	RiskBlockThreshold          int    `json:"risk_block_threshold"`
 	RiskRestrictRPM             int    `json:"risk_restrict_rpm"`
@@ -114,10 +120,16 @@ var contentSafetySetting = ContentSafetySetting{
 	ReviewEngine:             ContentReviewEngineLLMJSON,
 
 	RiskHalfLifeHours:           168,
+	RiskMaxHalfLifeHours:        720,
 	RiskPointsUnsafe:            40,
 	RiskPointsControversial:     5,
 	RiskZeroToleranceCategories: "sexual_minors",
 	RiskWatchThreshold:          20,
+	RiskWatchExitThreshold:      10,
+	RiskWatchLockHours:          24,
+	RiskProbationHours:          48,
+	RiskRepeatMultiplierPercent: 150,
+	RiskRepeatResetDays:         30,
 	RiskRestrictThreshold:       50,
 	RiskBlockThreshold:          100,
 	RiskRestrictRPM:             10,
@@ -148,9 +160,15 @@ var contentSafetyIntOptions = []contentSafetyIntOption{
 	{"cache_ttl_seconds", 0, 604800, func(s *ContentSafetySetting) *int { return &s.CacheTTLSeconds }},
 	{"log_retention_days", 1, 3650, func(s *ContentSafetySetting) *int { return &s.LogRetentionDays }},
 	{"risk_half_life_hours", 1, 8760, func(s *ContentSafetySetting) *int { return &s.RiskHalfLifeHours }},
+	{"risk_max_half_life_hours", 1, 8760, func(s *ContentSafetySetting) *int { return &s.RiskMaxHalfLifeHours }},
 	{"risk_points_unsafe", 0, 1000, func(s *ContentSafetySetting) *int { return &s.RiskPointsUnsafe }},
 	{"risk_points_controversial", 0, 1000, func(s *ContentSafetySetting) *int { return &s.RiskPointsControversial }},
 	{"risk_watch_threshold", 1, 100000, func(s *ContentSafetySetting) *int { return &s.RiskWatchThreshold }},
+	{"risk_watch_exit_threshold", 0, 100000, func(s *ContentSafetySetting) *int { return &s.RiskWatchExitThreshold }},
+	{"risk_watch_lock_hours", 0, 720, func(s *ContentSafetySetting) *int { return &s.RiskWatchLockHours }},
+	{"risk_probation_hours", 0, 720, func(s *ContentSafetySetting) *int { return &s.RiskProbationHours }},
+	{"risk_repeat_multiplier_percent", 100, 400, func(s *ContentSafetySetting) *int { return &s.RiskRepeatMultiplierPercent }},
+	{"risk_repeat_reset_days", 1, 365, func(s *ContentSafetySetting) *int { return &s.RiskRepeatResetDays }},
 	{"risk_restrict_threshold", 1, 100000, func(s *ContentSafetySetting) *int { return &s.RiskRestrictThreshold }},
 	{"risk_block_threshold", 1, 100000, func(s *ContentSafetySetting) *int { return &s.RiskBlockThreshold }},
 	{"risk_restrict_rpm", 1, 10000, func(s *ContentSafetySetting) *int { return &s.RiskRestrictRPM }},
@@ -217,6 +235,8 @@ func (s *ContentSafetySetting) Bounded() ContentSafetySetting {
 	}
 	bounded.EscalateModel = strings.TrimSpace(bounded.EscalateModel)
 	bounded.EscalateGroup = strings.TrimSpace(bounded.EscalateGroup)
+	bounded.RiskWatchExitThreshold = min(bounded.RiskWatchExitThreshold, bounded.RiskWatchThreshold)
+	bounded.RiskMaxHalfLifeHours = max(bounded.RiskMaxHalfLifeHours, bounded.RiskHalfLifeHours)
 	return bounded
 }
 
@@ -246,7 +266,16 @@ func ValidateContentSafetyOptions(raw map[string]string) error {
 		}
 	}
 	// The integers parsed above, so the thresholds compare as numbers.
+	halfLife, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_half_life_hours"])
+	maxHalfLife, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_max_half_life_hours"])
+	if maxHalfLife < halfLife {
+		return fmt.Errorf("%srisk_max_half_life_hours must be at least %srisk_half_life_hours", ContentSafetyOptionPrefix, ContentSafetyOptionPrefix)
+	}
 	watch, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_watch_threshold"])
+	watchExit, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_watch_exit_threshold"])
+	if watchExit > watch {
+		return fmt.Errorf("%srisk_watch_exit_threshold must not exceed %srisk_watch_threshold", ContentSafetyOptionPrefix, ContentSafetyOptionPrefix)
+	}
 	restrict, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_restrict_threshold"])
 	block, _ := strconv.Atoi(raw[ContentSafetyOptionPrefix+"risk_block_threshold"])
 	if watch >= restrict || restrict >= block {

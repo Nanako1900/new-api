@@ -44,6 +44,13 @@ export type RiskProfile = {
   controversial_count: number
   last_event_at: number
   updated_at: number
+  watch_active?: boolean
+  watch_locked_until?: number
+  probation_until?: number
+  in_probation?: boolean
+  escalation_count?: number
+  effective_half_life_hours?: number
+  estimated_normal_at?: number
 }
 
 /** Query parameters of the list endpoint. */

@@ -570,6 +570,54 @@ func TestContentSafetySyncReviewIsForAccountsThatNeedIt(t *testing.T) {
 	}
 }
 
+func TestContentSafetyWatchHysteresisLockAndProbationFlow(t *testing.T) {
+	setupContentSafetyReview(t, reviewerReply(safeReply))
+	reviewInTheBackground(operation_setting.ContentReviewModeEnforce)
+	cfg := operation_setting.GetContentSafetySetting()
+	cfg.RiskHalfLifeHours = 1
+	cfg.RiskMaxHalfLifeHours = 10
+	cfg.RiskWatchThreshold = 20
+	cfg.RiskWatchExitThreshold = 10
+	cfg.RiskWatchLockHours = 4
+	cfg.RiskProbationHours = 6
+	cfg.RiskRepeatMultiplierPercent = 150
+	cfg.RiskRepeatResetDays = 30
+	thresholds := contentsafety.RiskThresholds(cfg.Bounded())
+
+	userId := nextContentSafetyUser()
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}))
+	now := common.GetTimestamp()
+	require.NoError(t, model.DB.Create(&model.User{Id: userId, Username: "cs-hyst-" + strconv.Itoa(userId), Status: common.UserStatusEnabled, Group: "default", CreatedAt: now - 10*86400}).Error)
+
+	scanMode := func() string {
+		contentsafety.ForgetRiskState(userId)
+		c, info := newContentSafetyContext(userId)
+		require.Nil(t, scanRequestContent(c, info, saltedText("probe")))
+		require.NotNil(t, reviewPlan(c))
+		return reviewPlan(c).mode
+	}
+
+	// Score decayed to 12.5 (< Watch 20, > WatchExit 10) still stays sync due to hysteresis + lock.
+	_, err := model.RecordRiskEvent(model.RiskEvent{UserId: userId, Unsafe: true, Points: 25, Now: now - 3600, Thresholds: thresholds})
+	require.NoError(t, err)
+	assert.Equal(t, model.ContentSafetyModeSync, scanMode(), "hysteresis and active lock keep request in sync mode")
+
+	// Once lock expires and score decays below WatchExit, account returns to async (probation).
+	require.NoError(t, model.ResetUserRiskProfile(userId))
+	_, err = model.RecordRiskEvent(model.RiskEvent{UserId: userId, Unsafe: true, Points: 40, Now: now - 5*3600, Thresholds: thresholds})
+	require.NoError(t, err)
+	contentsafety.ForgetRiskState(userId)
+	state, err := contentsafety.LoadRiskState(userId)
+	require.NoError(t, err)
+	assert.True(t, state.InProbation(now, thresholds), "5h after event: lock (4h) expired and score <= 10, inside 6h probation")
+	assert.Equal(t, model.ContentSafetyModeAsync, scanMode(), "probation keeps requests non-blocking async")
+
+	// A low-point controversial verdict during probation immediately bounces back to sync with escalated lock.
+	outcome := contentsafety.ScoreRisk(cfg.Bounded(), userId, false, now, []contentsafety.RiskVerdict{{Keys: []string{"prob-bounce-key"}, Unsafe: false, Category: "other"}})
+	assert.Equal(t, cfg.RiskPointsControversial, outcome.Delta)
+	assert.Equal(t, model.ContentSafetyModeSync, scanMode(), "probation bounce-back immediately restores sync review")
+}
+
 // scoreTestAccount gives userId an enforced risk score of points now.
 func scoreTestAccount(userId, points int) {
 	cfg := operation_setting.GetContentSafetySetting().Bounded()

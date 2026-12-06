@@ -137,6 +137,40 @@ describe('risk profile list', () => {
     })
   })
 
+  it('shows lock, repeat escalation, scaled half-life, and probation details', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    mockProfiles([
+      {
+        ...watched,
+        watch_active: true,
+        watch_locked_until: now + 7200,
+        escalation_count: 2,
+        effective_half_life_hours: 252,
+        estimated_normal_at: now + 7200,
+      },
+      {
+        ...watched,
+        user_id: 9,
+        username: 'carol',
+        level: 'normal',
+        score: 8.5,
+        in_probation: true,
+        probation_until: now + 10800,
+        escalation_count: 1,
+      },
+    ])
+    await renderRiskPage()
+    const lockedRow = await screen.findByRole('row', { name: /alice/ })
+    expect(within(lockedRow).getByText('Escalations: 2')).toBeVisible()
+    expect(within(lockedRow).getByText('Locked until')).toBeVisible()
+    expect(within(lockedRow).getByText('Half-life 252h')).toBeVisible()
+
+    const probationRow = screen.getByRole('row', { name: /carol/ })
+    expect(within(probationRow).getByText('Normal')).toBeVisible()
+    expect(within(probationRow).getByText('Probation')).toBeVisible()
+    expect(within(probationRow).getByText('Probation ends')).toBeVisible()
+  })
+
   it('a blocked account shows its stored block reason in words', async () => {
     const blocked = { ...watched, level: 'blocked', blocked: true }
     mockProfiles([

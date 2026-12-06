@@ -52,10 +52,11 @@ type contentReviewPlan struct {
 	skipped []string
 	// extra are the new units of a shadow review out of its sample, read too
 	// when the minute's review budget allows it as the review is queued.
-	extra  []contentsafety.Unit
-	mode   string
-	prompt string
-	cfg    operation_setting.ContentSafetySetting
+	extra     []contentsafety.Unit
+	mode      string
+	prompt    string
+	startedAt int64
+	cfg       operation_setting.ContentSafetySetting
 }
 
 type cachedUnit struct {
@@ -143,7 +144,7 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 		keys[i] = unit.Key
 	}
 	cached := contentsafety.LoadVerdicts(keys, cfg.CacheTTLSeconds)
-	plan := &contentReviewPlan{truncated: unread, mode: model.ContentSafetyModeShadow, prompt: prompt, cfg: cfg}
+	plan := &contentReviewPlan{truncated: unread, mode: model.ContentSafetyModeShadow, prompt: prompt, startedAt: common.GetTimestamp(), cfg: cfg}
 	for _, unit := range units {
 		verdict, found := cached[unit.Key]
 		if !found {
@@ -254,7 +255,7 @@ func rejectCachedOrOversized(c *gin.Context, info *relaycommon.RelayInfo, plan *
 		entry.Decision, entry.Mode, entry.CacheHit = model.ContentSafetyDecisionReviewRejected, model.ContentSafetyModeSync, true
 		entry.ReviewModel, entry.AiCategory, entry.AiReason, entry.UnitCount = cfg.ReviewModel, hit.verdict.Category, hit.verdict.Reason, 1
 		entry.EscalatedModel = hit.verdict.EscalatedModel
-		recordScoredReview(entry, []string{hit.verdict.Category}, []string{unitSnippet(hit.unit)}, cfg, cachedRiskVerdicts(plan.flagged))
+		recordScoredReview(entry, []string{hit.verdict.Category}, []string{unitSnippet(hit.unit)}, cfg, plan.startedAt, cachedRiskVerdicts(plan.flagged))
 		return rejectContent(c, types.ErrorCodeContentReviewRejected, http.StatusBadRequest, i18n.MsgContentSafetyRejected)
 	}
 	if plan.truncated == 0 {
@@ -485,7 +486,7 @@ func reviewSynchronously(c *gin.Context, info *relaycommon.RelayInfo, plan *cont
 	_ = group.Wait()
 	storeVerdicts(reviews, cfg.CacheTTLSeconds)
 	entry, categories, snippets := summarizeReviews(entry, reviews)
-	recordScoredReview(entry, categories, snippets, cfg, riskVerdicts(reviews))
+	recordScoredReview(entry, categories, snippets, cfg, plan.startedAt, riskVerdicts(reviews))
 	switch entry.Decision {
 	case model.ContentSafetyDecisionReviewRejected:
 		return rejectContent(c, types.ErrorCodeContentReviewRejected, http.StatusBadRequest, i18n.MsgContentSafetyRejected)
@@ -626,7 +627,7 @@ func reviewInBackground(entry model.ContentSafetyLog, plan *contentReviewPlan) {
 	if len(plan.skipped) > 0 {
 		verdicts = append(verdicts, unreviewedRiskVerdict(plan.skipped))
 	}
-	recordScoredReview(entry, categories, snippets, cfg, verdicts)
+	recordScoredReview(entry, categories, snippets, cfg, plan.startedAt, verdicts)
 }
 
 // reviewUnit reviews unit on the review channels and, when an escalation

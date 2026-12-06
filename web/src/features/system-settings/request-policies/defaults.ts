@@ -75,10 +75,16 @@ export type ContentSafetySettings = {
 // `risk_zero_tolerance_categories` holds one category per line.
 export type ContentRiskSettings = {
   'content_safety_setting.risk_half_life_hours': number
+  'content_safety_setting.risk_max_half_life_hours': number
   'content_safety_setting.risk_points_unsafe': number
   'content_safety_setting.risk_points_controversial': number
   'content_safety_setting.risk_zero_tolerance_categories': string
   'content_safety_setting.risk_watch_threshold': number
+  'content_safety_setting.risk_watch_exit_threshold': number
+  'content_safety_setting.risk_watch_lock_hours': number
+  'content_safety_setting.risk_probation_hours': number
+  'content_safety_setting.risk_repeat_multiplier_percent': number
+  'content_safety_setting.risk_repeat_reset_days': number
   'content_safety_setting.risk_restrict_threshold': number
   'content_safety_setting.risk_block_threshold': number
   'content_safety_setting.risk_restrict_rpm': number
@@ -139,10 +145,16 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'content_safety_setting.cache_ttl_seconds': 86400,
   'content_safety_setting.log_retention_days': 30,
   'content_safety_setting.risk_half_life_hours': 168,
+  'content_safety_setting.risk_max_half_life_hours': 720,
   'content_safety_setting.risk_points_unsafe': 40,
   'content_safety_setting.risk_points_controversial': 5,
   'content_safety_setting.risk_zero_tolerance_categories': 'sexual_minors',
   'content_safety_setting.risk_watch_threshold': 20,
+  'content_safety_setting.risk_watch_exit_threshold': 10,
+  'content_safety_setting.risk_watch_lock_hours': 24,
+  'content_safety_setting.risk_probation_hours': 48,
+  'content_safety_setting.risk_repeat_multiplier_percent': 150,
+  'content_safety_setting.risk_repeat_reset_days': 30,
   'content_safety_setting.risk_restrict_threshold': 50,
   'content_safety_setting.risk_block_threshold': 100,
   'content_safety_setting.risk_restrict_rpm': 10,

@@ -170,6 +170,186 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 				assert.Equal(t, []string{"risk-restrict"}, list(UserRiskProfileFilter{Username: "restr"}, contentRiskTestStart, admin))
 				assert.Empty(t, list(UserRiskProfileFilter{UserId: ids["root"]}, contentRiskTestStart, admin))
 			})
+			t.Run("hysteresis, cooldown lock, probation bounce-back, repeat multiplier, and stale reset protection", func(t *testing.T) {
+				thresholds := RiskThresholds{
+					HalfLifeSeconds:    3600,  // 1h
+					MaxHalfLifeSeconds: 10800, // 3h cap
+					Watch:              20,
+					WatchExit:          10,
+					WatchLockSeconds:   4 * 3600,  // 4h minimum lock
+					ProbationSeconds:   6 * 3600,  // 6h post-watch probation
+					RepeatMultiplier:   1.5,       // 1.5x per repeat escalation
+					RepeatResetSeconds: 24 * 3600, // 24h clean window
+					Restrict:           50,
+					Block:              100,
+				}
+				record := func(event RiskEvent) RiskEventResult {
+					event.Thresholds = thresholds
+					res, err := RecordRiskEvent(event)
+					require.NoError(t, err)
+					return res
+				}
+
+				// 1. Hysteresis + minimum watch lock on first escalation.
+				t0 := contentRiskTestStart
+				record(RiskEvent{UserId: 701, Unsafe: true, Points: 40, Now: t0})
+				p := storedRiskProfile(t, 701)
+				assert.True(t, p.WatchActive)
+				assert.Equal(t, 1, p.EscalationCount)
+				assert.Equal(t, t0+4*3600, p.WatchLockedUntil)
+				assert.InDelta(t, 3600, p.EffectiveHalfLife(thresholds), 1e-9)
+				// At +1h score=20 (>= Watch); at +90m score=~14.14 (between WatchExit 10 and Watch 20 -> hysteresis keeps watch).
+				assert.Equal(t, RiskLevelWatch, p.Level(t0+5400, thresholds))
+				// At +2h score=10.0 (<= WatchExit), but lock lasts until +4h -> still watch.
+				assert.Equal(t, RiskLevelWatch, p.Level(t0+2*3600, thresholds))
+				assert.Equal(t, RiskLevelWatch, p.Level(t0+4*3600-1, thresholds))
+				assert.Equal(t, t0+4*3600, p.EstimatedNormalAt(t0+2*3600, thresholds))
+				assert.False(t, p.InProbation(t0+2*3600, thresholds))
+
+				// 2. Lock expires at +4h -> exits to normal and enters 6h probation [+4h, +10h).
+				assert.Equal(t, RiskLevelNormal, p.Level(t0+4*3600, thresholds))
+				assert.True(t, p.InProbation(t0+4*3600, thresholds))
+				assert.Equal(t, t0+10*3600, p.EffectiveProbationUntil(thresholds))
+				assert.False(t, p.InProbation(t0+10*3600, thresholds), "probation ends cleanly when no offense occurs")
+
+				// 3. Re-offending during probation (even low-point controversial +5) immediately bounces back to watch with repeat scaling.
+				tProb := t0 + 5*3600 // score decayed to 40 * 2^-5 = 1.25; +5 = 6.25 (< Watch 20)
+				res := record(RiskEvent{UserId: 701, Unsafe: false, Points: 5, Now: tProb})
+				assert.InDelta(t, 6.25, res.After, 1e-6)
+				p = storedRiskProfile(t, 701)
+				assert.True(t, p.WatchActive)
+				assert.Equal(t, 2, p.EscalationCount)
+				assert.Equal(t, tProb+6*3600, p.WatchLockedUntil, "lock scales 4h * 1.5 = 6h")
+				assert.InDelta(t, 5400, p.EffectiveHalfLife(thresholds), 1e-9, "half-life scales 1h * 1.5 = 1.5h")
+				assert.Equal(t, RiskLevelWatch, p.Level(tProb, thresholds), "probation bounce-back restores watch immediately")
+				assert.False(t, p.InProbation(tProb, thresholds))
+
+				// 4. Unsafe re-offense while already watched extends the cooldown lock without double-counting EscalationCount.
+				tReoffend := tProb + 2*3600
+				record(RiskEvent{UserId: 701, Unsafe: true, Points: 40, Now: tReoffend})
+				p = storedRiskProfile(t, 701)
+				assert.Equal(t, 2, p.EscalationCount, "staying in watch does not inflate distinct escalation cycles")
+				assert.Equal(t, tReoffend+6*3600, p.WatchLockedUntil, "unsafe verdict extends active watch lock")
+
+				// 5. Repeat half-life caps at MaxHalfLifeSeconds and clean window resets EscalationCount.
+				assert.InDelta(t, 10800, thresholds.ScaledHalfLifeSeconds(5), 1e-9)
+				tClean := p.WatchExitAt(thresholds) + thresholds.RepeatResetSeconds
+				assert.Equal(t, 0, p.EffectiveEscalationCount(tClean, thresholds))
+				record(RiskEvent{UserId: 701, Unsafe: false, Points: 5, Now: tClean})
+				p = storedRiskProfile(t, 701)
+				assert.Equal(t, 0, p.EscalationCount, "clean window resets escalation count on next normal event")
+				assert.False(t, p.WatchActive)
+				assert.Equal(t, RiskLevelNormal, p.Level(tClean, thresholds))
+
+				// 6. Pure hysteresis without cooldown lock holds watch in (WatchExit, Watch) and exits at <= WatchExit.
+				noLock := thresholds
+				noLock.WatchLockSeconds = 0
+				resNoLock, err := RecordRiskEvent(RiskEvent{UserId: 702, Unsafe: true, Points: 40, Now: t0, Thresholds: noLock})
+				require.NoError(t, err)
+				assert.Equal(t, RiskLevelWatch, resNoLock.Profile.Level(t0+3600, noLock), "score=20")
+				assert.Equal(t, RiskLevelWatch, resNoLock.Profile.Level(t0+5400, noLock), "score=~14.14 > WatchExit 10")
+				assert.Equal(t, RiskLevelWatch, resNoLock.Profile.Level(t0+2*3600-1, noLock), "just above WatchExit 10")
+				assert.Equal(t, RiskLevelNormal, resNoLock.Profile.Level(t0+2*3600, noLock), "score=10 <= WatchExit 10")
+				assert.Equal(t, t0+2*3600, resNoLock.Profile.WatchExitAt(noLock))
+
+				// 7. ListUserRiskProfiles filters & orders locked/hysteresis watch rows accurately across all 3 dialects.
+				for _, u := range []User{
+					{Id: 703, Username: "hyst-locked", Role: common.RoleCommonUser, AffCode: "hyst-703"},
+					{Id: 704, Username: "hyst-normal", Role: common.RoleCommonUser, AffCode: "hyst-704"},
+				} {
+					require.NoError(t, DB.Create(&u).Error)
+				}
+				record(RiskEvent{UserId: 703, Unsafe: true, Points: 25, Now: t0})
+				record(RiskEvent{UserId: 704, Unsafe: false, Points: 12, Now: t0})
+				// At t0+3h: user 703 decayed to 3.125 but is still locked in watch until t0+4h; user 704 is normal at 1.5.
+				rows, total, err := ListUserRiskProfiles(UserRiskProfileFilter{Level: RiskLevelWatch, Username: "hyst-"}, thresholds, t0+3*3600, 0, 10, common.RoleAdminUser)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, total)
+				assert.Equal(t, 703, rows[0].UserId)
+				rows, total, err = ListUserRiskProfiles(UserRiskProfileFilter{Level: RiskLevelNormal, Username: "hyst-"}, thresholds, t0+3*3600, 0, 10, common.RoleAdminUser)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, total)
+				assert.Equal(t, 704, rows[0].UserId)
+
+				// 8. Admin reset clears watch/lock/escalation and rejects stale in-flight events started before reset.
+				require.NoError(t, ResetUserRiskProfile(703))
+				resetProfile := storedRiskProfile(t, 703)
+				assert.False(t, resetProfile.WatchActive)
+				assert.Zero(t, resetProfile.WatchLockedUntil)
+				assert.Zero(t, resetProfile.EscalationCount)
+				assert.Greater(t, resetProfile.ResetAt, int64(0))
+				staleRes := record(RiskEvent{UserId: 703, Unsafe: true, Points: 40, Now: resetProfile.ResetAt + 5, StartedAt: resetProfile.ResetAt - 1})
+				assert.True(t, staleRes.Stale)
+				assert.Zero(t, storedRiskProfile(t, 703).Score)
+				freshRes := record(RiskEvent{UserId: 703, Unsafe: true, Points: 40, Now: resetProfile.ResetAt + 10, StartedAt: resetProfile.ResetAt + 1})
+				assert.False(t, freshRes.Stale)
+				assert.InDelta(t, 40, storedRiskProfile(t, 703).Score, 1e-9)
+			})
+			t.Run("upgrading predecessor schema preserves rows and stays idempotent", func(t *testing.T) {
+				type predecessorUserRiskProfile struct {
+					UserId                int `gorm:"primaryKey;autoIncrement:false"`
+					Score                 float64
+					ScoreAt               int64   `gorm:"type:bigint"`
+					Rank                  float64 `gorm:"index"`
+					ShadowScore           float64
+					ShadowScoreAt         int64   `gorm:"type:bigint"`
+					ShadowRank            float64 `gorm:"index"`
+					ShadowZeroToleranceAt int64   `gorm:"type:bigint"`
+					Blocked               bool    `gorm:"index"`
+					BlockedAt             int64   `gorm:"type:bigint"`
+					BlockedReason         string  `gorm:"type:varchar(255)"`
+					Trusted               bool
+					UnsafeCount           int
+					ControversialCount    int
+					LastEventAt           int64 `gorm:"type:bigint"`
+					UpdatedAt             int64 `gorm:"type:bigint"`
+				}
+				tableName := DB.NamingStrategy.TableName("user_risk_profiles")
+				require.NoError(t, DB.Migrator().DropTable(&UserRiskProfile{}))
+				require.NoError(t, DB.Table(tableName).AutoMigrate(&predecessorUserRiskProfile{}))
+
+				for _, u := range []User{
+					{Id: 801, Username: "legacy-normal", Role: common.RoleCommonUser, AffCode: "leg-801"},
+					{Id: 802, Username: "legacy-watch", Role: common.RoleCommonUser, AffCode: "leg-802"},
+					{Id: 803, Username: "legacy-blocked", Role: common.RoleCommonUser, AffCode: "leg-803"},
+				} {
+					require.NoError(t, DB.Create(&u).Error)
+				}
+				require.NoError(t, DB.Table(tableName).Create([]predecessorUserRiskProfile{
+					{UserId: 801, Score: 5, ScoreAt: contentRiskTestStart, Rank: riskRank(5, contentRiskTestStart, 3600), ControversialCount: 1, LastEventAt: contentRiskTestStart, UpdatedAt: contentRiskTestStart},
+					{UserId: 802, Score: 25, ScoreAt: contentRiskTestStart, Rank: riskRank(25, contentRiskTestStart, 3600), UnsafeCount: 1, LastEventAt: contentRiskTestStart, UpdatedAt: contentRiskTestStart},
+					{UserId: 803, Score: 40, ScoreAt: contentRiskTestStart, Rank: riskRank(40, contentRiskTestStart, 3600), Blocked: true, BlockedAt: contentRiskTestStart, BlockedReason: "zero_tolerance:weapons", UnsafeCount: 1, LastEventAt: contentRiskTestStart, UpdatedAt: contentRiskTestStart},
+				}).Error)
+
+				// Run AutoMigrate twice to prove upgrade safety and idempotency.
+				require.NoError(t, DB.AutoMigrate(&UserRiskProfile{}))
+				require.NoError(t, DB.AutoMigrate(&UserRiskProfile{}))
+				for _, col := range []string{"watch_active", "watch_locked_until", "probation_until", "escalation_count", "effective_half_life_seconds", "reset_at"} {
+					assert.True(t, DB.Migrator().HasColumn(&UserRiskProfile{}, col), "missing upgraded column %s", col)
+				}
+				migrated := storedRiskProfile(t, 803)
+				assert.True(t, migrated.Blocked)
+				assert.Equal(t, "zero_tolerance:weapons", migrated.BlockedReason)
+				assert.Equal(t, 1, migrated.UnsafeCount)
+
+				thresholds := RiskThresholds{HalfLifeSeconds: 3600, MaxHalfLifeSeconds: 10800, Watch: 20, WatchExit: 10, WatchLockSeconds: 7200, ProbationSeconds: 7200, RepeatMultiplier: 1.5, RepeatResetSeconds: 86400, Restrict: 50, Block: 100}
+				for level, wantId := range map[string]int{
+					RiskLevelNormal:  801,
+					RiskLevelWatch:   802,
+					RiskLevelBlocked: 803,
+				} {
+					rows, total, err := ListUserRiskProfiles(UserRiskProfileFilter{Level: level, Username: "legacy-"}, thresholds, contentRiskTestStart, 0, 10, common.RoleAdminUser)
+					require.NoError(t, err)
+					require.EqualValues(t, 1, total, "legacy %s row must remain queryable after upgrade", level)
+					assert.Equal(t, wantId, rows[0].UserId)
+				}
+				// Writing a new event onto an upgraded legacy row succeeds and initializes new fields cleanly.
+				res, err := RecordRiskEvent(RiskEvent{UserId: 802, Unsafe: true, Points: 40, Now: contentRiskTestStart + 60, Thresholds: thresholds})
+				require.NoError(t, err)
+				assert.True(t, res.Profile.WatchActive)
+				assert.Equal(t, 1, res.Profile.EscalationCount)
+				assert.Equal(t, contentRiskTestStart+60+7200, res.Profile.WatchLockedUntil)
+			})
 		})
 	}
 }

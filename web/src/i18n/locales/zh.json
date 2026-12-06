@@ -9106,6 +9106,26 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "Must be at least the score half-life": "不能小于分数半衰期",
+    "Must be at most the watch threshold": "不能大于观察阈值",
+    "Watch exit threshold": "退出观察阈值",
+    "A watched account returns to background review only after its score decays to or below this value. Set to 0 to disable hysteresis.": "处于观察中的账号只有当分数衰减至此值及以下时才会回到后台审核。设为 0 可关闭滞回区间。",
+    "Minimum watch lock (hours)": "最短观察锁定时长（小时）",
+    "Minimum hours a watched account stays in synchronous review before it can recover. Set to 0 to disable.": "账号进入观察后，在恢复后台审核前至少保持同步先审后放的小时数。设为 0 可关闭。",
+    "Post-watch probation (hours)": "退出观察考察期（小时）",
+    "After leaving watch, any new non-safe verdict within this window immediately returns the account to synchronous review. Set to 0 to disable.": "退出观察恢复后台审核后，在此时间窗口内只要再次出现非安全判定就会立即回到同步审核。设为 0 可关闭。",
+    "Repeat escalation multiplier (%)": "累犯升级倍率（%）",
+    "Multiplies half-life and watch lock duration on each repeat watch escalation (150 = 1.5x, 100 disables scaling).": "每次重复升级进入观察时，按该百分比放大半衰期与观察锁定时长（150 表示 1.5 倍，100 表示不放大）。",
+    "Maximum half-life (hours)": "最大半衰期（小时）",
+    "Upper cap on the scaled score half-life for repeat escalations.": "累犯升级放大后的分数半衰期上限。",
+    "Repeat count reset window (days)": "累犯计数重置窗口（天）",
+    "Offense-free days after returning to normal before the repeat escalation count resets to 0.": "账号恢复正常后连续无违规达到此天数时，累犯升级次数将重置为 0。",
+    "Probation": "考察期",
+    "Escalations: {{times}}": "升级 {{times}} 次",
+    "Locked until": "锁定至",
+    "Recovers": "预计恢复",
+    "Probation ends": "考察期至",
+    "Half-life {{hours}}h": "半衰期 {{hours}}h"
   }
 }

@@ -104,6 +104,25 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		}
 	}
 	maps.Copy(raw, options)
+	// Existing databases that predate the hysteresis or max half-life options
+	// may hold watch < default exit or half-life > default max half-life. Clamp
+	// only defaults that were absent from options so upgrades stay valid while
+	// explicit conflicting writes are still rejected below.
+	const csPrefix = operation_setting.ContentSafetyOptionPrefix
+	if _, hasExit := options[csPrefix+"risk_watch_exit_threshold"]; !hasExit {
+		if watch, err := strconv.Atoi(raw[csPrefix+"risk_watch_threshold"]); err == nil && watch > 0 {
+			if defExit, err := strconv.Atoi(raw[csPrefix+"risk_watch_exit_threshold"]); err == nil && defExit > watch {
+				raw[csPrefix+"risk_watch_exit_threshold"] = strconv.Itoa(watch)
+			}
+		}
+	}
+	if _, hasMaxHalfLife := options[csPrefix+"risk_max_half_life_hours"]; !hasMaxHalfLife {
+		if halfLife, err := strconv.Atoi(raw[csPrefix+"risk_half_life_hours"]); err == nil && halfLife > 0 {
+			if defMax, err := strconv.Atoi(raw[csPrefix+"risk_max_half_life_hours"]); err == nil && defMax < halfLife {
+				raw[csPrefix+"risk_max_half_life_hours"] = strconv.Itoa(halfLife)
+			}
+		}
+	}
 	snapshot := &RequestPolicySnapshot{Options: raw}
 	affinityFields := map[string]string{}
 	for key, value := range raw {
