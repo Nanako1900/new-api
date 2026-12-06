@@ -21,7 +21,10 @@ import type { NotifyType, UpdateUserSettingsRequest } from '../types'
 import { parseUserSettings } from './format'
 
 /** Switches whose absence means "never chosen", which the server resolves */
-type DefaultedSwitch = 'quota_warning_enabled' | 'channel_notify_enabled'
+type DefaultedSwitch =
+  | 'quota_warning_enabled'
+  | 'channel_notify_enabled'
+  | 'record_ip_log'
 
 type NormalizedUserSettings = Required<
   Omit<UpdateUserSettingsRequest, DefaultedSwitch>
@@ -53,7 +56,7 @@ export function normalizeUserSettings(
     gotify_priority: parsed.gotify_priority ?? 5,
     accept_unset_model_ratio_model:
       parsed.accept_unset_model_ratio_model || false,
-    record_ip_log: parsed.record_ip_log || false,
+    record_ip_log: parsed.record_ip_log,
     upstream_model_update_notify_enabled:
       parsed.upstream_model_update_notify_enabled || false,
     channel_notify_enabled: parsed.channel_notify_enabled,
