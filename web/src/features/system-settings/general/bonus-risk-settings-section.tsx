@@ -63,6 +63,18 @@ const bonusRiskSchema = z.object({
   customDomainDailyRegisterLimit: z.coerce.number().int().min(0).max(1000),
   trustedEmailDomainsText: z.string(),
   disposableEmailDomainsText: z.string(),
+  inviterBindGraceDays: z.coerce.number().int().min(1).max(90),
+  allowBindAfterPaid: z.boolean(),
+  selfBindTriggersPostReply: z.boolean(),
+  defaultPromoterDailyLimit: z.coerce.number().int().min(0).max(1000),
+  defaultPromoterMonthlyLimit: z.coerce.number().int().min(0).max(10000),
+  blockSameSubnetPromoterClaim: z.boolean(),
+  checkinRequireT3: z.boolean(),
+  zeroPaidGuardEnabled: z.boolean(),
+  zeroPaidGuardApplyToT3: z.boolean(),
+  zeroPaidMaxRPM: z.coerce.number().int().min(0).max(1000),
+  zeroPaidMaxConcurrency: z.coerce.number().int().min(0).max(100),
+  zeroPaidBlockedModelsText: z.string(),
 })
 
 type BonusRiskFormValues = z.infer<typeof bonusRiskSchema>
@@ -82,6 +94,30 @@ export type BonusRiskSettingsDefaults = {
   customDomainDailyRegisterLimit: number
   trustedEmailDomains: string[]
   disposableEmailDomains: string[]
+  inviterBindGraceDays: number
+  allowBindAfterPaid: boolean
+  selfBindTriggersPostReply: boolean
+  defaultPromoterDailyLimit: number
+  defaultPromoterMonthlyLimit: number
+  blockSameSubnetPromoterClaim: boolean
+  checkinRequireT3: boolean
+  zeroPaidGuardEnabled: boolean
+  zeroPaidGuardApplyToT3: boolean
+  zeroPaidMaxRPM: number
+  zeroPaidMaxConcurrency: number
+  zeroPaidBlockedModels: string[]
+}
+
+function parseModelListText(text: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const line of text.split(/[\n,]+/)) {
+    const trimmed = line.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
 }
 
 function parseDomainListText(text: string): string[] {
@@ -132,6 +168,22 @@ export function BonusRiskSettingsSection(props: {
     ),
     disposableEmailDomainsText: formatDomainListText(
       props.defaultValues.disposableEmailDomains
+    ),
+    inviterBindGraceDays: props.defaultValues.inviterBindGraceDays,
+    allowBindAfterPaid: props.defaultValues.allowBindAfterPaid,
+    selfBindTriggersPostReply: props.defaultValues.selfBindTriggersPostReply,
+    defaultPromoterDailyLimit: props.defaultValues.defaultPromoterDailyLimit,
+    defaultPromoterMonthlyLimit:
+      props.defaultValues.defaultPromoterMonthlyLimit,
+    blockSameSubnetPromoterClaim:
+      props.defaultValues.blockSameSubnetPromoterClaim,
+    checkinRequireT3: props.defaultValues.checkinRequireT3,
+    zeroPaidGuardEnabled: props.defaultValues.zeroPaidGuardEnabled,
+    zeroPaidGuardApplyToT3: props.defaultValues.zeroPaidGuardApplyToT3,
+    zeroPaidMaxRPM: props.defaultValues.zeroPaidMaxRPM,
+    zeroPaidMaxConcurrency: props.defaultValues.zeroPaidMaxConcurrency,
+    zeroPaidBlockedModelsText: formatDomainListText(
+      props.defaultValues.zeroPaidBlockedModels
     ),
   }
 
@@ -244,6 +296,77 @@ export function BonusRiskSettingsSection(props: {
       })
     }
 
+    pushIfChanged(
+      'bonus_risk_setting.inviter_bind_grace_days',
+      values.inviterBindGraceDays,
+      props.defaultValues.inviterBindGraceDays
+    )
+    pushIfChanged(
+      'bonus_risk_setting.allow_bind_after_paid',
+      values.allowBindAfterPaid,
+      props.defaultValues.allowBindAfterPaid
+    )
+    pushIfChanged(
+      'bonus_risk_setting.self_bind_triggers_post_reply',
+      values.selfBindTriggersPostReply,
+      props.defaultValues.selfBindTriggersPostReply
+    )
+    pushIfChanged(
+      'bonus_risk_setting.default_promoter_daily_limit',
+      values.defaultPromoterDailyLimit,
+      props.defaultValues.defaultPromoterDailyLimit
+    )
+    pushIfChanged(
+      'bonus_risk_setting.default_promoter_monthly_limit',
+      values.defaultPromoterMonthlyLimit,
+      props.defaultValues.defaultPromoterMonthlyLimit
+    )
+    pushIfChanged(
+      'bonus_risk_setting.block_same_subnet_promoter_claim',
+      values.blockSameSubnetPromoterClaim,
+      props.defaultValues.blockSameSubnetPromoterClaim
+    )
+    pushIfChanged(
+      'bonus_risk_setting.checkin_require_t3',
+      values.checkinRequireT3,
+      props.defaultValues.checkinRequireT3
+    )
+    pushIfChanged(
+      'bonus_risk_setting.zero_paid_guard_enabled',
+      values.zeroPaidGuardEnabled,
+      props.defaultValues.zeroPaidGuardEnabled
+    )
+    pushIfChanged(
+      'bonus_risk_setting.zero_paid_guard_apply_to_t3',
+      values.zeroPaidGuardApplyToT3,
+      props.defaultValues.zeroPaidGuardApplyToT3
+    )
+    pushIfChanged(
+      'bonus_risk_setting.zero_paid_max_rpm',
+      values.zeroPaidMaxRPM,
+      props.defaultValues.zeroPaidMaxRPM
+    )
+    pushIfChanged(
+      'bonus_risk_setting.zero_paid_max_concurrency',
+      values.zeroPaidMaxConcurrency,
+      props.defaultValues.zeroPaidMaxConcurrency
+    )
+
+    const nextBlockedModels = parseModelListText(
+      values.zeroPaidBlockedModelsText
+    )
+    const prevBlockedModels = parseModelListText(
+      formatDomainListText(props.defaultValues.zeroPaidBlockedModels)
+    )
+    if (
+      JSON.stringify(nextBlockedModels) !== JSON.stringify(prevBlockedModels)
+    ) {
+      updates.push({
+        key: 'bonus_risk_setting.zero_paid_blocked_models',
+        value: JSON.stringify(nextBlockedModels),
+      })
+    }
+
     if (updates.length === 0) {
       toast.info(t('No changes to save'))
       return
@@ -257,6 +380,7 @@ export function BonusRiskSettingsSection(props: {
       ...values,
       trustedEmailDomainsText: formatDomainListText(nextTrusted),
       disposableEmailDomainsText: formatDomainListText(nextDisposable),
+      zeroPaidBlockedModelsText: formatDomainListText(nextBlockedModels),
     })
   }
 
@@ -546,6 +670,244 @@ export function BonusRiskSettingsSection(props: {
                     </FormControl>
                     <FormDescription>
                       {t('Optional custom disposable domains appended to the built-in blocklist (one domain per line).')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='inviterBindGraceDays'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Inviter Binding Grace Period (Days)')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={1} max={90} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Days after registration during which an unbound user can backfill an inviter or be declared by an authorized promoter.')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='defaultPromoterDailyLimit'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Default Promoter Daily Declaration Cap')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={0} max={1000} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Maximum user ID declarations per 24 hours for promoters without a custom override.')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='defaultPromoterMonthlyLimit'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Default Promoter Monthly Declaration Cap')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={0} max={10000} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Maximum user ID declarations per 30 days for promoters without a custom override.')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='allowBindAfterPaid'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Allow inviter backfill after paid orders')}</FormLabel>
+                      <FormDescription>
+                        {t('When disabled (recommended), users who have already completed external paid orders cannot be retroactively bound to an inviter.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='selfBindTriggersPostReply'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Self-binding invite code triggers Post Reply Bonus')}</FormLabel>
+                      <FormDescription>
+                        {t('When disabled (recommended), entering an invite code only binds referral attribution; users still receive the Post Reply Bonus via thread reply declaration or admin batch grant.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='blockSameSubnetPromoterClaim'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Block same-subnet promoter self-declarations')}</FormLabel>
+                      <FormDescription>
+                        {t('Reject promoter declarations when the promoter and target account registered from the same IPv4 /24 or IPv6 /64 subnet.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='checkinRequireT3'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Require High Trust (T3) for daily check-in')}</FormLabel>
+                      <FormDescription>
+                        {t('Only accounts with qualifying LinuxDO trust level or completed real paid threshold can perform daily check-ins.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='zeroPaidGuardEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Enable zero-paid anti-pooling relay guard')}</FormLabel>
+                      <FormDescription>
+                        {t('Apply gentle RPM, concurrency, and optional high-cost model restrictions to unpaid trial accounts on /v1/* API requests.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='zeroPaidGuardApplyToT3'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Apply zero-paid relay guard to unpaid T3 accounts')}</FormLabel>
+                      <FormDescription>
+                        {t('When disabled (default), high-trust LinuxDO accounts are exempt from zero-paid trial rate limits.')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isBusy}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='zeroPaidMaxRPM'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Zero-Paid Trial Max RPM')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={0} max={1000} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Maximum API requests per minute for restricted unpaid trial accounts (0 for unlimited).')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='zeroPaidMaxConcurrency'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Zero-Paid Trial Max Concurrency')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={0} max={100} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Maximum concurrent in-flight API requests for restricted unpaid trial accounts (0 for unlimited).')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='zeroPaidBlockedModelsText'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Blocked High-Cost Models for Unpaid Trials')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={3}
+                        placeholder='o1-pro&#10;claude-opus-*'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('One model name or prefix wildcard (e.g. claude-opus-*) per line. Unpaid restricted accounts receive 403 for matching models.')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

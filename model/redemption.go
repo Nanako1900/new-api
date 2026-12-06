@@ -23,6 +23,8 @@ type Redemption struct {
 	UsedUserId   int            `json:"used_user_id"`
 	DeletedAt    gorm.DeletedAt `gorm:"index"`
 	ExpiredTime  int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
+	CampaignKey  string         `json:"campaign_key,omitempty" gorm:"type:varchar(32);index"`
+	MinTrustTier int            `json:"min_trust_tier,omitempty" gorm:"type:int;not null;default:0"`
 }
 
 func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
@@ -158,13 +160,76 @@ func Redeem(key string, userId int) (quota int, err error) {
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
 			return errors.New("redemption code expired")
 		}
+		now := common.GetTimestamp()
+		if redemption.CampaignKey != "" || redemption.MinTrustTier > 0 {
+			var user User
+			if err := lockForUpdate(tx).First(&user, userId).Error; err != nil {
+				return err
+			}
+			if redemption.MinTrustTier > 0 {
+				tier, _, err := EvaluateUserTrustTierWithTx(tx, &user, nil)
+				if err != nil {
+					return err
+				}
+				if tier < redemption.MinTrustTier {
+					return ErrRedemptionTrustTierRequired
+				}
+			}
+			if redemption.CampaignKey != "" {
+				var existingGrant UserBonusGrant
+				findErr := lockForUpdate(tx).Where("user_id = ? AND benefit_type = ?", userId, redemption.CampaignKey).First(&existingGrant).Error
+				if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+					return findErr
+				}
+				if findErr == nil && (existingGrant.Status == BonusGrantStatusGranted || existingGrant.Status == BonusGrantStatusSkippedClaimed) {
+					return ErrRedemptionCampaignClaimed
+				}
+				claimed, err := ClaimBenefitIdentitiesWithTx(tx, redemption.CampaignKey, userId, CollectUserBenefitIdentities(&user), now)
+				if err != nil {
+					return err
+				}
+				if !claimed {
+					return ErrRedemptionCampaignClaimed
+				}
+				if findErr == nil {
+					if err := tx.Model(&existingGrant).Updates(map[string]any{
+						"status":         BonusGrantStatusGranted,
+						"quota":          int64(redemption.Quota),
+						"source":         BonusSourceRedemption,
+						"source_ref":     strconv.Itoa(redemption.Id),
+						"unlock_trigger": BonusUnlockTriggerRedemption,
+						"granted_at":     now,
+						"updated_at":     now,
+					}).Error; err != nil {
+						return err
+					}
+				} else {
+					grant := UserBonusGrant{
+						UserID:        userId,
+						BenefitType:   redemption.CampaignKey,
+						Status:        BonusGrantStatusGranted,
+						Quota:         int64(redemption.Quota),
+						Source:        BonusSourceRedemption,
+						SourceRef:     strconv.Itoa(redemption.Id),
+						RegisterNet:   BonusRiskNetwork(user.RegisterIP),
+						UnlockTrigger: BonusUnlockTriggerRedemption,
+						GrantedAt:     now,
+						CreatedAt:     now,
+						UpdatedAt:     now,
+					}
+					if err := tx.Create(&grant).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
 		// Compare-and-swap on status: only the transaction that flips
 		// enabled -> used may credit quota, so a concurrent redeem of the
 		// same code loses here even without a row lock (e.g. on SQLite).
 		result := tx.Model(&Redemption{}).
 			Where("id = ? AND status = ?", redemption.Id, common.RedemptionCodeStatusEnabled).
 			Updates(map[string]any{
-				"redeemed_time": common.GetTimestamp(),
+				"redeemed_time": now,
 				"status":        common.RedemptionCodeStatusUsed,
 				"used_user_id":  userId,
 			})
@@ -177,6 +242,9 @@ func Redeem(key string, userId int) (quota int, err error) {
 		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
 	})
 	if err != nil {
+		if errors.Is(err, ErrRedemptionCampaignClaimed) || errors.Is(err, ErrRedemptionTrustTierRequired) {
+			return 0, err
+		}
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
 		return 0, ErrRedeemFailed
 	}
@@ -211,7 +279,7 @@ func (redemption *Redemption) Update() error {
 		return err
 	}
 	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time").Updates(redemption).Error
+	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time", "campaign_key", "min_trust_tier").Updates(redemption).Error
 	return err
 }
 

@@ -380,4 +380,38 @@ describe('redemption drawer', () => {
     expect(updates[0]?.id).toBe(2)
     expect(updates[0]?.quota).toBe(1000001)
   })
+
+  test('preserves campaign_key and min_trust_tier when loading and updating a campaign redemption code', async () => {
+    const original: Redemption = {
+      ...redemption(5, 300000),
+      campaign_key: 'join_group',
+      min_trust_tier: 3,
+    }
+    const updates: Array<Record<string, unknown>> = []
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    apiClient.put = async (_url, data) => {
+      updates.push(data as Record<string, unknown>)
+      return { data: { success: true, data: original } }
+    }
+
+    await renderDrawer(original)
+    await waitForLoadedForm()
+
+    expect(
+      screen.getByRole('combobox', { name: 'Activity Bonus Campaign' })
+    ).toHaveTextContent('Group Join Bonus')
+    expect(
+      screen.getByRole('combobox', { name: 'Minimum Trust Tier' })
+    ).toHaveTextContent('T3 (LinuxDO TL≥1 or Paid)')
+
+    submitForm()
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(updates[0]).toEqual(
+      expect.objectContaining({
+        id: 5,
+        campaign_key: 'join_group',
+        min_trust_tier: 3,
+      })
+    )
+  })
 })

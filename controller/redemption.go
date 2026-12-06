@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -96,16 +97,27 @@ func AddRedemption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	campaignKey := strings.TrimSpace(redemption.CampaignKey)
+	if campaignKey != "" && !model.IsValidCampaignBenefitType(campaignKey) {
+		common.ApiError(c, model.ErrInvalidCampaignBenefitType)
+		return
+	}
+	if redemption.MinTrustTier < 0 || redemption.MinTrustTier > model.TrustTierT3 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	var keys []string
 	for i := 0; i < redemption.Count; i++ {
 		key := common.GetUUID()
 		cleanRedemption := model.Redemption{
-			UserId:      c.GetInt("id"),
-			Name:        redemption.Name,
-			Key:         key,
-			CreatedTime: common.GetTimestamp(),
-			Quota:       redemption.Quota,
-			ExpiredTime: redemption.ExpiredTime,
+			UserId:       c.GetInt("id"),
+			Name:         redemption.Name,
+			Key:          key,
+			CreatedTime:  common.GetTimestamp(),
+			Quota:        redemption.Quota,
+			ExpiredTime:  redemption.ExpiredTime,
+			CampaignKey:  campaignKey,
+			MinTrustTier: redemption.MinTrustTier,
 		}
 		err = cleanRedemption.Insert()
 		if err != nil {
@@ -168,10 +180,21 @@ func UpdateRedemption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		campaignKey := strings.TrimSpace(redemption.CampaignKey)
+		if campaignKey != "" && !model.IsValidCampaignBenefitType(campaignKey) {
+			common.ApiError(c, model.ErrInvalidCampaignBenefitType)
+			return
+		}
+		if redemption.MinTrustTier < 0 || redemption.MinTrustTier > model.TrustTierT3 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
 		// If you add more fields, please also update redemption.Update()
 		cleanRedemption.Name = redemption.Name
 		cleanRedemption.Quota = redemption.Quota
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
+		cleanRedemption.CampaignKey = campaignKey
+		cleanRedemption.MinTrustTier = redemption.MinTrustTier
 	}
 	if statusOnly != "" {
 		cleanRedemption.Status = redemption.Status

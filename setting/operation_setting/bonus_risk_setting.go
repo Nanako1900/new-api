@@ -20,6 +20,13 @@ const (
 	maxBonusCustomDomainDailyLimit = 1000
 	maxBonusEmailDomainListLen     = 500
 	maxBonusEmailDomainLen         = 128
+	maxInviterBindGraceDays        = 90
+	maxPromoterDailyLimit          = 1000
+	maxPromoterMonthlyLimit        = 10000
+	maxZeroPaidRPM                 = 1000
+	maxZeroPaidConcurrency         = 100
+	maxZeroPaidBlockedModels       = 500
+	maxModelNameLen                = 128
 )
 
 // DefaultTrustedEmailDomains lists mainstream email providers that qualify for
@@ -115,6 +122,20 @@ type BonusRiskSetting struct {
 	CustomDomainDailyRegisterLimit int      `json:"custom_domain_daily_register_limit"`
 	TrustedEmailDomains            []string `json:"trusted_email_domains"`
 	DisposableEmailDomains         []string `json:"disposable_email_domains"`
+	// PR 2: 7-day bidirectional referral attribution & promoter claims
+	InviterBindGraceDays         int  `json:"inviter_bind_grace_days"`
+	AllowBindAfterPaid           bool `json:"allow_bind_after_paid"`
+	SelfBindTriggersPostReply    bool `json:"self_bind_triggers_post_reply"`
+	DefaultPromoterDailyLimit    int  `json:"default_promoter_daily_limit"`
+	DefaultPromoterMonthlyLimit  int  `json:"default_promoter_monthly_limit"`
+	BlockSameSubnetPromoterClaim bool `json:"block_same_subnet_promoter_claim"`
+	// PR 3: Runtime zero-paid anti-pool guard & check-in T3 gate
+	CheckinRequireT3       bool     `json:"checkin_require_t3"`
+	ZeroPaidGuardEnabled   bool     `json:"zero_paid_guard_enabled"`
+	ZeroPaidGuardApplyToT3 bool     `json:"zero_paid_guard_apply_to_t3"`
+	ZeroPaidMaxRPM         int      `json:"zero_paid_max_rpm"`
+	ZeroPaidMaxConcurrency int      `json:"zero_paid_max_concurrency"`
+	ZeroPaidBlockedModels  []string `json:"zero_paid_blocked_models"`
 }
 
 func defaultBonusRiskSetting() BonusRiskSetting {
@@ -133,6 +154,18 @@ func defaultBonusRiskSetting() BonusRiskSetting {
 		CustomDomainDailyRegisterLimit: 3,
 		TrustedEmailDomains:            slices.Clone(DefaultTrustedEmailDomains),
 		DisposableEmailDomains:         []string{},
+		InviterBindGraceDays:           7,
+		AllowBindAfterPaid:             false,
+		SelfBindTriggersPostReply:      false,
+		DefaultPromoterDailyLimit:      20,
+		DefaultPromoterMonthlyLimit:    200,
+		BlockSameSubnetPromoterClaim:   true,
+		CheckinRequireT3:               true,
+		ZeroPaidGuardEnabled:           true,
+		ZeroPaidGuardApplyToT3:         false,
+		ZeroPaidMaxRPM:                 6,
+		ZeroPaidMaxConcurrency:         2,
+		ZeroPaidBlockedModels:          []string{},
 	}
 }
 
@@ -266,7 +299,9 @@ func ValidateBonusRiskOption(key, value string) error {
 		return nil
 	}
 	switch field {
-	case "enabled", "high_pressure_mode", "block_disposable_email":
+	case "enabled", "high_pressure_mode", "block_disposable_email",
+		"allow_bind_after_paid", "self_bind_triggers_post_reply", "block_same_subnet_promoter_claim",
+		"checkin_require_t3", "zero_paid_guard_enabled", "zero_paid_guard_apply_to_t3":
 		if _, err := strconv.ParseBool(value); err != nil {
 			return common.NewMessage("Invalid parameters")
 		}
@@ -307,6 +342,51 @@ func ValidateBonusRiskOption(key, value string) error {
 			return common.NewMessage("Custom domain daily registration limit must be between 0 and 1000")
 		}
 		return nil
+	case "inviter_bind_grace_days":
+		days, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || days < 1 || days > maxInviterBindGraceDays {
+			return common.NewMessage("Inviter binding grace period must be between 1 and 90 days")
+		}
+		return nil
+	case "default_promoter_daily_limit":
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > maxPromoterDailyLimit {
+			return common.NewMessage("Promoter daily claim limit must be between 0 and 1000")
+		}
+		return nil
+	case "default_promoter_monthly_limit":
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > maxPromoterMonthlyLimit {
+			return common.NewMessage("Promoter monthly claim limit must be between 0 and 10000")
+		}
+		return nil
+	case "zero_paid_max_rpm":
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > maxZeroPaidRPM {
+			return common.NewMessage("Zero-paid max RPM must be between 0 and 1000")
+		}
+		return nil
+	case "zero_paid_max_concurrency":
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > maxZeroPaidConcurrency {
+			return common.NewMessage("Zero-paid max concurrency must be between 0 and 100")
+		}
+		return nil
+	case "zero_paid_blocked_models":
+		var models []string
+		if err := common.UnmarshalJsonStr(value, &models); err != nil {
+			return common.NewMessage("Blocked model list must be a valid JSON string array")
+		}
+		if len(models) > maxZeroPaidBlockedModels {
+			return common.NewMessage("Blocked model list exceeds the maximum allowed entries")
+		}
+		for _, raw := range models {
+			m := strings.TrimSpace(raw)
+			if m == "" || len(m) > maxModelNameLen || strings.ContainsAny(m, " \t\r\n") {
+				return common.NewMessage("Invalid model name: {{model}}", map[string]any{"model": raw})
+			}
+		}
+		return nil
 	case "trusted_email_domains", "disposable_email_domains":
 		var domains []string
 		if err := common.UnmarshalJsonStr(value, &domains); err != nil {
@@ -331,4 +411,29 @@ func ValidateBonusRiskOption(key, value string) error {
 // ParseNormalizedDomainList normalizes a domain list slice (useful for callers).
 func ParseNormalizedDomainList(domains []string) []string {
 	return normalizeDomainList(domains)
+}
+
+// IsZeroPaidBlockedModel reports whether modelName is restricted for unpaid
+// trial accounts (case-insensitive exact match or prefix wildcard like "o1-*").
+func IsZeroPaidBlockedModel(modelName string) bool {
+	target := strings.ToLower(strings.TrimSpace(modelName))
+	if target == "" {
+		return false
+	}
+	for _, raw := range bonusRiskSetting.ZeroPaidBlockedModels {
+		pattern := strings.ToLower(strings.TrimSpace(raw))
+		if pattern == "" {
+			continue
+		}
+		if prefix, hasWildcard := strings.CutSuffix(pattern, "*"); hasWildcard {
+			if strings.HasPrefix(target, prefix) {
+				return true
+			}
+			continue
+		}
+		if target == pattern {
+			return true
+		}
+	}
+	return false
 }

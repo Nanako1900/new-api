@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/MoeForge/moego/ojson"
@@ -49,6 +50,10 @@ func Distribute() func(c *gin.Context) {
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
 		if err != nil {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+			return
+		}
+		if c.GetBool(zeroPaidRestrictedContextKey) && modelRequest.Model != "" && operation_setting.IsZeroPaidBlockedModel(modelRequest.Model) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "This model is not available for unpaid trial accounts. Please bind LinuxDO or top up to unlock.")
 			return
 		}
 		_, pinned, _ := constraints.ResolvedPin()

@@ -18,12 +18,15 @@ import (
 // AffiliateAccount is a cash ledger in CNY cents, independent of API quota and
 // registration gifts. A negative balance represents a reversal after payout.
 type AffiliateAccount struct {
-	UserID        int   `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
-	RateBPS       int   `json:"rate_bps"`
-	BalanceCents  int64 `json:"balance_cents" gorm:"type:bigint"`
-	EarnedCents   int64 `json:"earned_cents" gorm:"type:bigint"`
-	PaidCents     int64 `json:"paid_cents" gorm:"type:bigint"`
-	ReversedCents int64 `json:"reversed_cents" gorm:"type:bigint"`
+	UserID            int   `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
+	RateBPS           int   `json:"rate_bps"`
+	BalanceCents      int64 `json:"balance_cents" gorm:"type:bigint"`
+	EarnedCents       int64 `json:"earned_cents" gorm:"type:bigint"`
+	PaidCents         int64 `json:"paid_cents" gorm:"type:bigint"`
+	ReversedCents     int64 `json:"reversed_cents" gorm:"type:bigint"`
+	CanClaimInvitee   int   `json:"can_claim_invitee" gorm:"type:int;not null;default:0"`
+	DailyClaimLimit   int   `json:"daily_claim_limit" gorm:"type:int;not null;default:0"`
+	MonthlyClaimLimit int   `json:"monthly_claim_limit" gorm:"type:int;not null;default:0"`
 }
 
 // AffiliateOrder only exists for eligible orders created after feature rollout.
@@ -113,9 +116,16 @@ type AffiliatePayment struct {
 
 type AffiliateSummary struct {
 	AffiliateAccount
-	InviterID   int    `json:"inviter_id"`
-	InviterName string `json:"inviter_name"`
-	InviteCount int64  `json:"invite_count"`
+	InviterID                  int                    `json:"inviter_id"`
+	InviterName                string                 `json:"inviter_name"`
+	InviteCount                int64                  `json:"invite_count"`
+	CanBindInviter             bool                   `json:"can_bind_inviter"`
+	BindGraceExpiresAt         int64                  `json:"bind_grace_expires_at,omitempty"`
+	EffectiveDailyClaimLimit   int                    `json:"effective_daily_claim_limit"`
+	EffectiveMonthlyClaimLimit int                    `json:"effective_monthly_claim_limit"`
+	DailyClaimsUsed            int64                  `json:"daily_claims_used"`
+	MonthlyClaimsUsed          int64                  `json:"monthly_claims_used"`
+	PromoterHealth             *PromoterHealthMetrics `json:"promoter_health,omitempty"`
 }
 
 // AffiliateAction is also the transaction-bound context of an admin proof.
@@ -129,6 +139,10 @@ type AffiliateAction struct {
 	RequestID         string `json:"request_id,omitempty"`
 	TradeNo           string `json:"trade_no,omitempty"`
 	Note              string `json:"note,omitempty"`
+	CanClaimInvitee   int    `json:"can_claim_invitee,omitempty"`
+	DailyClaimLimit   int    `json:"daily_claim_limit,omitempty"`
+	MonthlyClaimLimit int    `json:"monthly_claim_limit,omitempty"`
+	Days              int    `json:"days,omitempty"`
 }
 
 func (a AffiliateAction) Validate() error {
@@ -154,6 +168,16 @@ func (a AffiliateAction) Validate() error {
 		if a.TradeNo == "" || len(a.TradeNo) > 180 || a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
 			return ErrAffiliateSettings
 		}
+	case "promoter_claim_settings":
+		if (a.CanClaimInvitee != 0 && a.CanClaimInvitee != 1) ||
+			a.DailyClaimLimit < 0 || a.DailyClaimLimit > 1000 ||
+			a.MonthlyClaimLimit < 0 || a.MonthlyClaimLimit > 10000 {
+			return ErrAffiliateSettings
+		}
+	case "revoke_pending_claims":
+		if a.Days < 1 || a.Days > 365 || a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
+			return ErrAffiliateSettings
+		}
 	default:
 		return ErrAffiliateSettings
 	}
@@ -170,6 +194,12 @@ func (a AffiliateAction) VerificationContext() map[string]any {
 		context["request_id"], context["note"] = a.RequestID, a.Note
 	case "reversal":
 		context["trade_no"], context["note"] = a.TradeNo, a.Note
+	case "promoter_claim_settings":
+		context["can_claim_invitee"] = a.CanClaimInvitee
+		context["daily_claim_limit"] = a.DailyClaimLimit
+		context["monthly_claim_limit"] = a.MonthlyClaimLimit
+	case "revoke_pending_claims":
+		context["days"], context["note"] = a.Days, a.Note
 	}
 	return context
 }
@@ -183,8 +213,12 @@ var (
 )
 
 func GetAffiliateSummary(userID int) (*AffiliateSummary, error) {
+	return GetAffiliateSummaryWithOptions(userID, false)
+}
+
+func GetAffiliateSummaryWithOptions(userID int, includeAdminHealth bool) (*AffiliateSummary, error) {
 	var user User
-	if err := DB.Select("id", "inviter_id").First(&user, userID).Error; err != nil {
+	if err := DB.Select("id", "inviter_id", "created_at", "status").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 	result := &AffiliateSummary{AffiliateAccount: AffiliateAccount{UserID: userID}, InviterID: user.InviterId}
@@ -201,6 +235,7 @@ func GetAffiliateSummary(userID int) (*AffiliateSummary, error) {
 	if err := DB.Model(&User{}).Where("inviter_id = ?", userID).Count(&result.InviteCount).Error; err != nil {
 		return nil, err
 	}
+	populateAffiliateBonusMeta(result, &user, includeAdminHealth)
 	return result, nil
 }
 

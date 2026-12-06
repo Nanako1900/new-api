@@ -55,6 +55,18 @@ function renderBonusRiskSection(
     customDomainDailyRegisterLimit: 3,
     trustedEmailDomains: ['qq.com', 'gmail.com'],
     disposableEmailDomains: [],
+    inviterBindGraceDays: 7,
+    allowBindAfterPaid: false,
+    selfBindTriggersPostReply: false,
+    defaultPromoterDailyLimit: 20,
+    defaultPromoterMonthlyLimit: 200,
+    blockSameSubnetPromoterClaim: true,
+    checkinRequireT3: false,
+    zeroPaidGuardEnabled: false,
+    zeroPaidGuardApplyToT3: false,
+    zeroPaidMaxRPM: 10,
+    zeroPaidMaxConcurrency: 2,
+    zeroPaidBlockedModels: [],
     ...overrides,
   }
 
@@ -112,6 +124,21 @@ describe('BonusRiskSettingsSection', () => {
     )
     await user.type(disposableTextarea, 'Foo.Test\n@bar.test, foo.test')
 
+    const checkinT3Switch = screen.getByRole('switch', {
+      name: 'Require High Trust (T3) for daily check-in',
+    })
+    await user.click(checkinT3Switch)
+
+    const zeroPaidSwitch = screen.getByRole('switch', {
+      name: 'Enable zero-paid anti-pooling relay guard',
+    })
+    await user.click(zeroPaidSwitch)
+
+    const blockedModelsTextarea = screen.getByLabelText(
+      'Blocked High-Cost Models for Unpaid Trials'
+    )
+    await user.type(blockedModelsTextarea, 'claude-opus-*\no1-pro')
+
     await user.click(
       screen.getByRole('button', { name: 'Save bonus and risk settings' })
     )
@@ -128,6 +155,18 @@ describe('BonusRiskSettingsSection', () => {
       expect(api.put).toHaveBeenCalledWith('/api/option/', {
         key: 'bonus_risk_setting.disposable_email_domains',
         value: JSON.stringify(['foo.test', 'bar.test']),
+      })
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'bonus_risk_setting.checkin_require_t3',
+        value: 'true',
+      })
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'bonus_risk_setting.zero_paid_guard_enabled',
+        value: 'true',
+      })
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'bonus_risk_setting.zero_paid_blocked_models',
+        value: JSON.stringify(['claude-opus-*', 'o1-pro']),
       })
     })
   })

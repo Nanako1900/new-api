@@ -163,6 +163,18 @@ const defaultBillingSettings: BillingSettings = {
     'zoho.com',
   ],
   'bonus_risk_setting.disposable_email_domains': [],
+  'bonus_risk_setting.inviter_bind_grace_days': 7,
+  'bonus_risk_setting.allow_bind_after_paid': false,
+  'bonus_risk_setting.self_bind_triggers_post_reply': false,
+  'bonus_risk_setting.default_promoter_daily_limit': 20,
+  'bonus_risk_setting.default_promoter_monthly_limit': 200,
+  'bonus_risk_setting.block_same_subnet_promoter_claim': true,
+  'bonus_risk_setting.checkin_require_t3': true,
+  'bonus_risk_setting.zero_paid_guard_enabled': true,
+  'bonus_risk_setting.zero_paid_guard_apply_to_t3': false,
+  'bonus_risk_setting.zero_paid_max_rpm': 6,
+  'bonus_risk_setting.zero_paid_max_concurrency': 2,
+  'bonus_risk_setting.zero_paid_blocked_models': [],
 }
 
 export function BillingSettings() {

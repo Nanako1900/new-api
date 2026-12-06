@@ -110,6 +110,28 @@ const BILLING_SECTIONS = [
             settings['bonus_risk_setting.trusted_email_domains'],
           disposableEmailDomains:
             settings['bonus_risk_setting.disposable_email_domains'],
+          inviterBindGraceDays:
+            settings['bonus_risk_setting.inviter_bind_grace_days'],
+          allowBindAfterPaid:
+            settings['bonus_risk_setting.allow_bind_after_paid'],
+          selfBindTriggersPostReply:
+            settings['bonus_risk_setting.self_bind_triggers_post_reply'],
+          defaultPromoterDailyLimit:
+            settings['bonus_risk_setting.default_promoter_daily_limit'],
+          defaultPromoterMonthlyLimit:
+            settings['bonus_risk_setting.default_promoter_monthly_limit'],
+          blockSameSubnetPromoterClaim:
+            settings['bonus_risk_setting.block_same_subnet_promoter_claim'],
+          checkinRequireT3: settings['bonus_risk_setting.checkin_require_t3'],
+          zeroPaidGuardEnabled:
+            settings['bonus_risk_setting.zero_paid_guard_enabled'],
+          zeroPaidGuardApplyToT3:
+            settings['bonus_risk_setting.zero_paid_guard_apply_to_t3'],
+          zeroPaidMaxRPM: settings['bonus_risk_setting.zero_paid_max_rpm'],
+          zeroPaidMaxConcurrency:
+            settings['bonus_risk_setting.zero_paid_max_concurrency'],
+          zeroPaidBlockedModels:
+            settings['bonus_risk_setting.zero_paid_blocked_models'],
         }}
       />
     ),

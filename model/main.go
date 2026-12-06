@@ -390,6 +390,7 @@ func migrateDB() error {
 		&UserRiskProfile{},
 		&BenefitClaim{},
 		&UserBonusGrant{},
+		&AffiliateInviteeClaim{},
 	)
 	if err != nil {
 		return err

@@ -960,6 +960,9 @@ func CheckCustomDomainRegistrationLimitWithTx(tx *gorm.DB, email string) error {
 // FinalizeBonusMutation syncs the Redis quota cache and writes system logs
 // after the database transaction containing bonus mutations commits.
 func FinalizeBonusMutation(userID int, summary *BonusMutationSummary, sourceLabel string) {
+	if userID > 0 {
+		InvalidateUserRelayRiskStatus(userID)
+	}
 	if summary == nil || userID <= 0 {
 		return
 	}

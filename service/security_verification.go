@@ -38,16 +38,17 @@ const (
 	VerificationScopeAccountDelete       = "account.delete"
 	// Administrative step-up scopes bind the managed user into the proof so a
 	// proof issued for one account cannot be replayed against another.
-	VerificationScopeAdminUserAffiliate    = "admin.user.affiliate"
-	VerificationScopeAdminUserCreate       = "admin.user.create"
-	VerificationScopeAdminUserUpdate       = "admin.user.update"
-	VerificationScopeAdminUserDelete       = "admin.user.delete"
-	VerificationScopeAdminUserManage       = "admin.user.manage"
-	VerificationScopeAdminUserBatchDisable = "admin.user.batch_disable"
-	VerificationScopeAdminUserPasskeyReset = "admin.user.passkey.reset"
-	VerificationScopeAdminUserTwoFADisable = "admin.user.2fa.disable"
-	VerificationScopeAdminUserBindingClear = "admin.user.binding.clear"
-	verificationScopeAdminUserPrefix       = "admin.user."
+	VerificationScopeAdminUserAffiliate      = "admin.user.affiliate"
+	VerificationScopeAdminUserCreate         = "admin.user.create"
+	VerificationScopeAdminUserUpdate         = "admin.user.update"
+	VerificationScopeAdminUserDelete         = "admin.user.delete"
+	VerificationScopeAdminUserManage         = "admin.user.manage"
+	VerificationScopeAdminUserBatchDisable   = "admin.user.batch_disable"
+	VerificationScopeAdminUserCampaignReward = "admin.user.campaign_reward"
+	VerificationScopeAdminUserPasskeyReset   = "admin.user.passkey.reset"
+	VerificationScopeAdminUserTwoFADisable   = "admin.user.2fa.disable"
+	VerificationScopeAdminUserBindingClear   = "admin.user.binding.clear"
+	verificationScopeAdminUserPrefix         = "admin.user."
 )
 
 // adminUserManageActions are the ManageUser actions that change a user's
@@ -96,6 +97,13 @@ type AdminUserManageContext struct {
 type AdminUserBatchDisableContext struct {
 	UserIDs []int  `json:"user_ids"`
 	Remark  string `json:"remark,omitempty"`
+}
+
+type AdminUserCampaignRewardContext struct {
+	BenefitType    string `json:"benefit_type"`
+	UserIDs        []int  `json:"user_ids"`
+	OverrideUnlock bool   `json:"override_unlock,omitempty"`
+	Note           string `json:"note,omitempty"`
 }
 
 // AdminUserBindingContext names exactly one binding: a built-in binding type
@@ -254,6 +262,38 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		}
 		context.UserIDs, context.Remark = userIDs, remark
 		normalized = context
+	case VerificationScopeAdminUserCampaignReward:
+		if len(fields) < 2 || len(fields) > 4 {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		if rawType, ok := fields["benefit_type"]; !ok || string(rawType) == "null" {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		if rawIDs, ok := fields["user_ids"]; !ok || string(rawIDs) == "null" {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		for key, raw := range fields {
+			if (key != "benefit_type" && key != "user_ids" && key != "override_unlock" && key != "note") || string(raw) == "null" {
+				return VerificationBinding{}, ErrVerificationContextInvalid
+			}
+		}
+		var context AdminUserCampaignRewardContext
+		if common.Unmarshal(operation.Context, &context) != nil {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		if !model.IsValidCampaignBenefitType(context.BenefitType) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		userIDs, ok := model.NormalizeBatchDisableUserIDs(context.UserIDs)
+		if !ok {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		note, ok := model.NormalizeBanRemark(context.Note)
+		if !ok {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		context.UserIDs, context.Note = userIDs, note
+		normalized = context
 	case VerificationScopeAdminUserBindingClear:
 		var context AdminUserBindingContext
 		if len(fields) != 2 || common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 || context.ProviderID < 0 {
@@ -373,7 +413,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
-		VerificationScopeAdminUserManage, VerificationScopeAdminUserBatchDisable, VerificationScopeAdminUserPasskeyReset,
+		VerificationScopeAdminUserManage, VerificationScopeAdminUserBatchDisable, VerificationScopeAdminUserCampaignReward, VerificationScopeAdminUserPasskeyReset,
 		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear, VerificationScopeAdminUserAffiliate:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
@@ -438,7 +478,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 			switch scope {
 			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
-				VerificationScopeAdminUserManage, VerificationScopeAdminUserBatchDisable, VerificationScopeAdminUserPasskeyReset,
+				VerificationScopeAdminUserManage, VerificationScopeAdminUserBatchDisable, VerificationScopeAdminUserCampaignReward, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear, VerificationScopeAdminUserAffiliate:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."
 			}

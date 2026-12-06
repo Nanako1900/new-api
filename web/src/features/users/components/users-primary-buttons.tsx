@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus, ShieldAlert } from 'lucide-react'
+import { Gift, Plus, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -36,8 +36,16 @@ export function UsersPrimaryButtons() {
     setOpen('ip-risk')
   }
 
+  const handleOpenCampaignReward = () => {
+    setOpen('campaign-reward')
+  }
+
   return (
     <div className='flex gap-2'>
+      <Button variant='outline' size='sm' onClick={handleOpenCampaignReward}>
+        <Gift className='h-4 w-4' />
+        {t('Activity Rewards')}
+      </Button>
       <Button variant='outline' size='sm' onClick={handleOpenIPRisk}>
         <ShieldAlert className='h-4 w-4' />
         {t('IP Range Check')}
