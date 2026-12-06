@@ -214,6 +214,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, p
 	}
 
 	var quotaToAdd int
+	var bonusSummary *BonusMutationSummary
 	topUp := &TopUp{}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
@@ -248,7 +249,12 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, p
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
@@ -260,6 +266,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, p
 		return true, nil
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("epay topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "epay topup bonus unlock")
 
 	common.SysLog(common.LogText("Epay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
@@ -272,6 +279,7 @@ func Recharge(referenceId string, customerId string, callerIp string, payments .
 	}
 
 	var quota int
+	var bonusSummary *BonusMutationSummary
 	alreadyDone := false
 	topUp := &TopUp{}
 
@@ -315,7 +323,12 @@ func Recharge(referenceId string, customerId string, callerIp string, payments .
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 
 	if err != nil {
@@ -326,6 +339,7 @@ func Recharge(referenceId string, customerId string, callerIp string, payments .
 		return nil
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("stripe topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "stripe topup bonus unlock")
 
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quota), "amount": topUp.Amount}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
@@ -504,6 +518,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string, payments ...AffiliateP
 	var quotaToAdd int
 	var payMoney float64
 	var paymentMethod string
+	var bonusSummary *BonusMutationSummary
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		topUp := &TopUp{}
@@ -545,6 +560,11 @@ func ManualCompleteTopUp(tradeNo string, callerIp string, payments ...AffiliateP
 		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
 			return err
 		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		if bonusErr != nil {
+			return bonusErr
+		}
 		userId = topUp.UserId
 		payMoney = topUp.Money
 		paymentMethod = topUp.PaymentMethod
@@ -560,6 +580,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string, payments ...AffiliateP
 	}
 	// 事务外记录日志，避免阻塞
 	syncCreditUserQuotaCache(userId, quotaToAdd, common.LogText("manual topup"))
+	FinalizeBonusMutation(userId, bonusSummary, "manual topup bonus unlock")
 	RecordTopupLog(userId, common.NewMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", payMoney)}), callerIp, paymentMethod, "admin")
 	return nil
 }
@@ -569,6 +590,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 	}
 
 	var quota int
+	var bonusSummary *BonusMutationSummary
 	alreadyDone := false
 	topUp := &TopUp{}
 
@@ -632,7 +654,12 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 
 	if err != nil {
@@ -643,6 +670,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		return nil
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("creem topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "creem topup bonus unlock")
 
 	RecordTopupLog(topUp.UserId, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Creem", "quota": quota, "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentMethodCreem)
 
@@ -655,6 +683,7 @@ func RechargeWaffo(tradeNo string, callerIp string, payments ...AffiliatePayment
 	}
 
 	var quotaToAdd int
+	var bonusSummary *BonusMutationSummary
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -697,7 +726,12 @@ func RechargeWaffo(tradeNo string, callerIp string, payments ...AffiliatePayment
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 
 	if err != nil {
@@ -705,6 +739,7 @@ func RechargeWaffo(tradeNo string, callerIp string, payments ...AffiliatePayment
 		return errors.New("top-up failed")
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "waffo topup bonus unlock")
 
 	if quotaToAdd > 0 {
 		RecordTopupLog(topUp.UserId, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Waffo", "quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentMethodWaffo)
@@ -719,6 +754,7 @@ func RechargeWaffoPancake(tradeNo string, payments ...AffiliatePayment) (err err
 	}
 
 	var quotaToAdd int
+	var bonusSummary *BonusMutationSummary
 	topUp := &TopUp{}
 
 	refCol := "`trade_no`"
@@ -761,7 +797,12 @@ func RechargeWaffoPancake(tradeNo string, payments ...AffiliatePayment) (err err
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 
 	if err != nil {
@@ -769,6 +810,7 @@ func RechargeWaffoPancake(tradeNo string, payments ...AffiliatePayment) (err err
 		return errors.New("top-up failed")
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("waffo pancake topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "waffo pancake topup bonus unlock")
 
 	if quotaToAdd > 0 {
 		RecordLog(topUp.UserId, LogTypeTopup, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Waffo Pancake", "quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}))
@@ -788,6 +830,7 @@ func RechargeNanakoPay(tradeNo string, callerIp string, payments ...AffiliatePay
 	}
 
 	var quotaToAdd int
+	var bonusSummary *BonusMutationSummary
 	topUp := &TopUp{}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
@@ -819,7 +862,12 @@ func RechargeNanakoPay(tradeNo string, callerIp string, payments ...AffiliatePay
 		if err := settleTopUpPaymentSettlementTx(tx, topUp, payments); err != nil {
 			return err
 		}
-		return settleAffiliateOrder(tx, topUp, payments)
+		if err := settleAffiliateOrder(tx, topUp, payments); err != nil {
+			return err
+		}
+		var bonusErr error
+		bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, topUp.UserId, topUp.TradeNo)
+		return bonusErr
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
@@ -831,6 +879,7 @@ func RechargeNanakoPay(tradeNo string, callerIp string, payments ...AffiliatePay
 		return true, nil
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("nanako pay topup"))
+	FinalizeBonusMutation(topUp.UserId, bonusSummary, "nanako pay topup bonus unlock")
 
 	common.SysLog(common.LogText("Nanako Pay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
 	RecordTopupLog(topUp.UserId, common.NewMessage("{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"provider": "Nanako Pay", "quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%.2f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderNanakoPay)

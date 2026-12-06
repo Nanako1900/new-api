@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 
+import { UsersCampaignRewardDialog } from './components/users-campaign-reward-dialog'
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersIPRiskDialog } from './components/users-ip-risk-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
@@ -50,6 +51,7 @@ function UsersContent() {
       />
       <UsersDeleteDialog />
       <UsersIPRiskDialog />
+      <UsersCampaignRewardDialog />
     </>
   )
 }

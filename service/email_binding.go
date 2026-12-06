@@ -13,11 +13,13 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 var (
 	ErrAccountEmailInvalid    = errors.New("Please enter a valid email address")
 	ErrAccountEmailRestricted = errors.New("This email address is not allowed by the administrator's email policy.")
+	ErrAccountEmailDisposable = errors.New("Disposable email addresses are not allowed.")
 	ErrEmailBindingDelivery   = errors.New("Verification email could not be sent. Start email verification again.")
 )
 
@@ -50,6 +52,9 @@ func ValidateAccountEmail(email string) (string, error) {
 	}
 	if common.EmailAliasRestrictionEnabled && strings.ContainsAny(parts[0], "+.") {
 		return "", ErrAccountEmailRestricted
+	}
+	if cfg := operation_setting.GetBonusRiskSetting(); cfg.Enabled && cfg.BlockDisposableEmail && operation_setting.IsDisposableEmailDomain(parts[1]) {
+		return "", ErrAccountEmailDisposable
 	}
 	return email, nil
 }

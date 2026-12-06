@@ -46,6 +46,7 @@ export type SecurityProofScope =
   | 'admin.user.delete'
   | 'admin.user.manage'
   | 'admin.user.batch_disable'
+  | 'admin.user.campaign_reward'
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.affiliate'
@@ -78,6 +79,15 @@ export type VerificationOperation =
   | {
       scope: 'admin.user.batch_disable'
       context: { user_ids: number[]; remark?: string }
+    }
+  | {
+      scope: 'admin.user.campaign_reward'
+      context: {
+        benefit_type: 'post_reply' | 'join_group'
+        user_ids: number[]
+        override_unlock?: boolean
+        note?: string
+      }
     }
   | {
       scope: 'admin.user.binding.clear'

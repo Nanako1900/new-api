@@ -42,6 +42,13 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetClose,
   SheetContent,
@@ -257,6 +264,16 @@ export function RedemptionsMutateDrawer({
   } else if (isSubmitting) {
     submitButtonLabel = t('Saving...')
   }
+  const campaignLabels: Record<string, string> = {
+    none: t('None (regular redemption code)'),
+    post_reply: t('Post Reply Bonus'),
+    join_group: t('Group Join Bonus'),
+  }
+  const trustTierLabels: Record<string, string> = {
+    '0': t('No restriction'),
+    '2': t('T2 (Verified / OAuth)'),
+    '3': t('T3 (LinuxDO TL≥1 or Paid)'),
+  }
 
   return (
     <>
@@ -427,6 +444,109 @@ export function RedemptionsMutateDrawer({
                       )}
                     />
                   )}
+
+                  <FormField
+                    control={form.control}
+                    name='campaign_key'
+                    render={({ field }) => {
+                      const selectValue = field.value || 'none'
+                      return (
+                        <FormItem>
+                          <FormLabel>{t('Activity Bonus Campaign')}</FormLabel>
+                          <Select
+                            value={selectValue}
+                            onValueChange={(value) => {
+                              if (
+                                value === 'post_reply' ||
+                                value === 'join_group'
+                              ) {
+                                field.onChange(value)
+                              } else {
+                                field.onChange('')
+                              }
+                            }}
+                          >
+                            <FormControl>
+                              <SelectTrigger
+                                aria-label={t('Activity Bonus Campaign')}
+                              >
+                                <SelectValue>
+                                  {campaignLabels[selectValue] ??
+                                    campaignLabels.none}
+                                </SelectValue>
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value='none'>
+                                {t('None (regular redemption code)')}
+                              </SelectItem>
+                              <SelectItem value='post_reply'>
+                                {t('Post Reply Bonus')}
+                              </SelectItem>
+                              <SelectItem value='join_group'>
+                                {t('Group Join Bonus')}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormDescription>
+                            {t(
+                              'When linked to an activity bonus, each user identity can redeem this campaign only once across admin grants, promoter declarations, and redemption codes.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )
+                    }}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='min_trust_tier'
+                    render={({ field }) => {
+                      const selectValue = String(field.value ?? 0)
+                      return (
+                        <FormItem>
+                          <FormLabel>{t('Minimum Trust Tier')}</FormLabel>
+                          <Select
+                            value={selectValue}
+                            onValueChange={(value) => {
+                              if (value != null) {
+                                field.onChange(Number(value))
+                              }
+                            }}
+                          >
+                            <FormControl>
+                              <SelectTrigger
+                                aria-label={t('Minimum Trust Tier')}
+                              >
+                                <SelectValue>
+                                  {trustTierLabels[selectValue] ??
+                                    trustTierLabels['0']}
+                                </SelectValue>
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value='0'>
+                                {t('No restriction')}
+                              </SelectItem>
+                              <SelectItem value='2'>
+                                {t('T2 (Verified / OAuth)')}
+                              </SelectItem>
+                              <SelectItem value='3'>
+                                {t('T3 (LinuxDO TL≥1 or Paid)')}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormDescription>
+                            {t(
+                              'Accounts below the required trust tier cannot redeem the code, and the code remains unused.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )
+                    }}
+                  />
                 </SideDrawerSection>
               </fieldset>
             </form>

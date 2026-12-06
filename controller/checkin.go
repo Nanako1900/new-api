@@ -29,13 +29,26 @@ func GetCheckinStatus(c *gin.Context) {
 		return
 	}
 
+	requireT3 := false
+	t3Eligible := true
+	if bonusCfg := operation_setting.GetBonusRiskSetting(); bonusCfg.Enabled && bonusCfg.CheckinRequireT3 {
+		requireT3 = true
+		if user, uErr := model.GetUserById(userId, false); uErr == nil {
+			if tier, _, tErr := model.EvaluateUserTrustTierWithTx(model.DB, user, nil); tErr == nil {
+				t3Eligible = tier >= model.TrustTierT3
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"enabled":   setting.Enabled,
-			"min_quota": setting.MinQuota,
-			"max_quota": setting.MaxQuota,
-			"stats":     stats,
+			"enabled":     setting.Enabled,
+			"min_quota":   setting.MinQuota,
+			"max_quota":   setting.MaxQuota,
+			"stats":       stats,
+			"require_t3":  requireT3,
+			"t3_eligible": t3Eligible,
 		},
 	})
 }
@@ -76,6 +89,26 @@ func DoCheckin(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+
+	if bonusCfg := operation_setting.GetBonusRiskSetting(); bonusCfg.Enabled && bonusCfg.CheckinRequireT3 {
+		user, uErr := model.GetUserById(userId, false)
+		if uErr != nil {
+			middleware.WithdrawCaptchaRisk(c)
+			common.ApiError(c, uErr)
+			return
+		}
+		tier, _, tErr := model.EvaluateUserTrustTierWithTx(model.DB, user, nil)
+		if tErr != nil {
+			middleware.WithdrawCaptchaRisk(c)
+			common.ApiError(c, tErr)
+			return
+		}
+		if tier < model.TrustTierT3 {
+			middleware.WithdrawCaptchaRisk(c)
+			common.ApiErrorT(c, "Daily check-in requires a High Trust (T3) account. Bind LinuxDO or complete a paid order to unlock.")
+			return
+		}
+	}
 
 	checkin, err := model.UserCheckin(userId)
 	if err != nil {

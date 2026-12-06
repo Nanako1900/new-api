@@ -45,6 +45,8 @@ export function getRedemptionFormSchema(t: TFunction) {
       .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
       .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
       .optional(),
+    campaign_key: z.enum(['', 'post_reply', 'join_group']),
+    min_trust_tier: z.number().int().min(0).max(3),
   })
 }
 
@@ -53,6 +55,8 @@ export type RedemptionFormValues = {
   quota_dollars: number
   expired_time: Date | null
   count?: number
+  campaign_key: '' | 'post_reply' | 'join_group'
+  min_trust_tier: number
 }
 
 // ============================================================================
@@ -64,6 +68,8 @@ export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
   quota_dollars: 10,
   expired_time: null,
   count: 1,
+  campaign_key: '',
+  min_trust_tier: 0,
 }
 
 // ============================================================================
@@ -83,6 +89,8 @@ export function transformFormDataToPayload(
       ? Math.floor(data.expired_time.getTime() / 1000)
       : 0,
     count: data.count || 1,
+    campaign_key: data.campaign_key || '',
+    min_trust_tier: data.min_trust_tier || 0,
   }
 }
 
@@ -92,6 +100,11 @@ export function transformFormDataToPayload(
 export function transformRedemptionToFormDefaults(
   redemption: Redemption
 ): RedemptionFormValues {
+  const campaignKey =
+    redemption.campaign_key === 'post_reply' ||
+    redemption.campaign_key === 'join_group'
+      ? redemption.campaign_key
+      : ''
   return {
     name: redemption.name,
     quota_dollars: quotaUnitsToEditableAmount(redemption.quota),
@@ -100,5 +113,7 @@ export function transformRedemptionToFormDefaults(
         ? new Date(redemption.expired_time * 1000)
         : null,
     count: 1,
+    campaign_key: campaignKey,
+    min_trust_tier: redemption.min_trust_tier ?? 0,
   }
 }

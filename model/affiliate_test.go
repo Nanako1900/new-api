@@ -646,19 +646,21 @@ func testAffiliateRetroactiveBind(t *testing.T) {
 	require.NoError(t, preBindOrder.Insert())
 	assert.False(t, GetTopUpByTradeNo(preBindOrder.TradeNo).AffiliateEligible)
 
+	// Legacy QuotaForInvitee is permanently retired (never credited on bind);
+	// QuotaForInviter still applies when compliance is confirmed.
 	common.QuotaForInvitee = 500
 	common.QuotaForInviter = 300
 	res, err := BindInviterByAffCode(802, " Al20 ")
 	require.NoError(t, err)
 	assert.Equal(t, 800, res.InviterID)
 	assert.Equal(t, "Alice", res.InviterName)
-	assert.Equal(t, 500, res.InviteeBonusQuota)
+	assert.Zero(t, res.InviteeBonusQuota)
 
 	var bob, alice User
 	require.NoError(t, DB.First(&bob, 802).Error)
 	require.NoError(t, DB.First(&alice, 800).Error)
 	assert.Equal(t, 800, bob.InviterId)
-	assert.Equal(t, 500, bob.Quota)
+	assert.Zero(t, bob.Quota)
 	assert.Equal(t, 1, alice.AffCount)
 	assert.Equal(t, 300, alice.AffQuota)
 	assert.Equal(t, 300, alice.AffHistoryQuota)
@@ -681,11 +683,14 @@ func testAffiliateRetroactiveBind(t *testing.T) {
 	require.NoError(t, postBindOrder.Insert())
 	assert.True(t, GetTopUpByTradeNo(postBindOrder.TradeNo).AffiliateEligible)
 
+	// Inviter aff_quota ceiling overflow rolls back cleanly without binding.
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 800).Update("aff_quota", common.MaxWalletQuota-10).Error)
 	_, err = BindInviterByAffCode(809, "Al20")
 	require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
 	var overflowUser User
 	require.NoError(t, DB.First(&overflowUser, 809).Error)
 	assert.Zero(t, overflowUser.InviterId)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 800).Update("aff_quota", 300).Error)
 
 	common.QuotaForInvitee = 0
 	common.QuotaForInviter = 0
@@ -722,7 +727,8 @@ func testAffiliateRetroactiveBind(t *testing.T) {
 	assert.Equal(t, 1, sameSuccesses)
 	var raceSame User
 	require.NoError(t, DB.First(&raceSame, 810).Error)
-	assert.Equal(t, 200, raceSame.Quota)
+	assert.NotZero(t, raceSame.InviterId)
+	assert.Zero(t, raceSame.Quota)
 
 	startMutual := make(chan struct{})
 	mutualOutcomes := make(chan error, 2)

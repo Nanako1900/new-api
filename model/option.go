@@ -302,6 +302,9 @@ func validateOptionValue(key string, value string) error {
 	if err := operation_setting.ValidateQuotaOption(key, value); err != nil {
 		return err
 	}
+	if err := operation_setting.ValidateBonusRiskOption(key, value); err != nil {
+		return err
+	}
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
 		return err
 	}
@@ -763,7 +766,8 @@ func updateOptionMap(key string, value string) (err error) {
 	case "QuotaForInviter":
 		common.QuotaForInviter, _ = strconv.Atoi(value)
 	case "QuotaForInvitee":
-		common.QuotaForInvitee, _ = strconv.Atoi(value)
+		// Retired: invitation code extra bonus has been removed; keep zeroed even if legacy options exist.
+		common.QuotaForInvitee = 0
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

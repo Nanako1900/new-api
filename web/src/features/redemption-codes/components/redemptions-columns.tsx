@@ -76,10 +76,35 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       accessorKey: 'name',
       header: t('Name'),
       meta: { mobileTitle: true },
-      cell: ({ row }) => (
-        <span className='font-medium'>{row.getValue('name')}</span>
-      ),
-      size: 180,
+      cell: ({ row }) => {
+        const redemption = row.original
+        let campaignLabel: string | null = null
+        if (redemption.campaign_key === 'post_reply') {
+          campaignLabel = t('Post Reply Bonus')
+        } else if (redemption.campaign_key === 'join_group') {
+          campaignLabel = t('Group Join Bonus')
+        }
+        return (
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='font-medium'>{row.getValue('name')}</span>
+            {campaignLabel && (
+              <StatusBadge
+                label={campaignLabel}
+                variant='info'
+                copyable={false}
+              />
+            )}
+            {(redemption.min_trust_tier ?? 0) > 0 && (
+              <StatusBadge
+                label={`T${redemption.min_trust_tier}+`}
+                variant='warning'
+                copyable={false}
+              />
+            )}
+          </div>
+        )
+      },
+      size: 220,
     },
     {
       accessorKey: 'status',
@@ -233,7 +258,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
                   className='cursor-help'
                 />
               }
-            ></TooltipTrigger>
+            />
             <TooltipContent>
               <div className='space-y-1 text-xs'>
                 <div>

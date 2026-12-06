@@ -591,6 +591,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	var logMoney float64
 	var logPaymentMethod string
 	var upgradeGroup string
+	var bonusSummary *BonusMutationSummary
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var order SubscriptionOrder
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(&order).Error; err != nil {
@@ -642,6 +643,13 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err := recordSubscriptionPaymentSettlementTx(tx, &order, settlements); err != nil {
 			return err
 		}
+		if order.PaymentMethod != "balance" && order.PaymentProvider != "balance" && order.Money > 0 {
+			var bonusErr error
+			bonusSummary, bonusErr = UnlockPendingBonusesOnRealPaymentTx(tx, order.UserId, order.TradeNo)
+			if bonusErr != nil {
+				return bonusErr
+			}
+		}
 		logUserId = order.UserId
 		logPlanTitle = plan.Title
 		logMoney = order.Money
@@ -654,6 +662,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	if upgradeGroup != "" && logUserId > 0 {
 		refreshSubscriptionUserGroupCache(logUserId, common.LogText("subscription payment completion"))
 	}
+	FinalizeBonusMutation(logUserId, bonusSummary, "subscription paid bonus unlock")
 	if logUserId > 0 {
 		RecordLog(logUserId, LogTypeTopup, common.NewMessage("Subscription purchased, plan: {{plan}}, payment amount: {{amount}}, payment method: {{method}}", map[string]any{
 			"plan":   logPlanTitle,

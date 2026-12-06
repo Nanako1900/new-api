@@ -19,12 +19,15 @@ import (
 // AffiliateAccount is a cash ledger in CNY cents, independent of API quota and
 // registration gifts. A negative balance represents a reversal after payout.
 type AffiliateAccount struct {
-	UserID        int   `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
-	RateBPS       int   `json:"rate_bps"`
-	BalanceCents  int64 `json:"balance_cents" gorm:"type:bigint"`
-	EarnedCents   int64 `json:"earned_cents" gorm:"type:bigint"`
-	PaidCents     int64 `json:"paid_cents" gorm:"type:bigint"`
-	ReversedCents int64 `json:"reversed_cents" gorm:"type:bigint"`
+	UserID            int   `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
+	RateBPS           int   `json:"rate_bps"`
+	BalanceCents      int64 `json:"balance_cents" gorm:"type:bigint"`
+	EarnedCents       int64 `json:"earned_cents" gorm:"type:bigint"`
+	PaidCents         int64 `json:"paid_cents" gorm:"type:bigint"`
+	ReversedCents     int64 `json:"reversed_cents" gorm:"type:bigint"`
+	CanClaimInvitee   int   `json:"can_claim_invitee" gorm:"type:int;not null;default:0"`
+	DailyClaimLimit   int   `json:"daily_claim_limit" gorm:"type:int;not null;default:0"`
+	MonthlyClaimLimit int   `json:"monthly_claim_limit" gorm:"type:int;not null;default:0"`
 }
 
 // AffiliateOrder only exists for eligible orders created after feature rollout.
@@ -124,16 +127,23 @@ type BindInviterResult struct {
 	InviterID         int    `json:"inviter_id"`
 	InviterName       string `json:"inviter_name"`
 	InviteeBonusQuota int    `json:"invitee_bonus_quota"`
+	RewardState       string `json:"reward_status,omitempty"`
 }
 
 type AffiliateSummary struct {
 	AffiliateAccount
-	InviterID                   int    `json:"inviter_id"`
-	InviterName                 string `json:"inviter_name"`
-	InviteCount                 int64  `json:"invite_count"`
-	CanBindInviter              bool   `json:"can_bind_inviter"`
-	InviterBindDeadline         int64  `json:"inviter_bind_deadline"`
-	InviterBindRemainingSeconds int64  `json:"inviter_bind_remaining_seconds"`
+	InviterID                   int                    `json:"inviter_id"`
+	InviterName                 string                 `json:"inviter_name"`
+	InviteCount                 int64                  `json:"invite_count"`
+	CanBindInviter              bool                   `json:"can_bind_inviter"`
+	InviterBindDeadline         int64                  `json:"inviter_bind_deadline"`
+	InviterBindRemainingSeconds int64                  `json:"inviter_bind_remaining_seconds"`
+	BindGraceExpiresAt          int64                  `json:"bind_grace_expires_at,omitempty"`
+	EffectiveDailyClaimLimit    int                    `json:"effective_daily_claim_limit"`
+	EffectiveMonthlyClaimLimit  int                    `json:"effective_monthly_claim_limit"`
+	DailyClaimsUsed             int64                  `json:"daily_claims_used"`
+	MonthlyClaimsUsed           int64                  `json:"monthly_claims_used"`
+	PromoterHealth              *PromoterHealthMetrics `json:"promoter_health,omitempty"`
 }
 
 // AffiliateAction is also the transaction-bound context of an admin proof.
@@ -147,6 +157,10 @@ type AffiliateAction struct {
 	RequestID         string `json:"request_id,omitempty"`
 	TradeNo           string `json:"trade_no,omitempty"`
 	Note              string `json:"note,omitempty"`
+	CanClaimInvitee   int    `json:"can_claim_invitee,omitempty"`
+	DailyClaimLimit   int    `json:"daily_claim_limit,omitempty"`
+	MonthlyClaimLimit int    `json:"monthly_claim_limit,omitempty"`
+	Days              int    `json:"days,omitempty"`
 }
 
 func (a AffiliateAction) Validate() error {
@@ -172,6 +186,16 @@ func (a AffiliateAction) Validate() error {
 		if a.TradeNo == "" || len(a.TradeNo) > 180 || a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
 			return ErrAffiliateSettings
 		}
+	case "promoter_claim_settings":
+		if (a.CanClaimInvitee != 0 && a.CanClaimInvitee != 1) ||
+			a.DailyClaimLimit < 0 || a.DailyClaimLimit > 1000 ||
+			a.MonthlyClaimLimit < 0 || a.MonthlyClaimLimit > 10000 {
+			return ErrAffiliateSettings
+		}
+	case "revoke_pending_claims":
+		if a.Days < 1 || a.Days > 365 || a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
+			return ErrAffiliateSettings
+		}
 	default:
 		return ErrAffiliateSettings
 	}
@@ -188,6 +212,12 @@ func (a AffiliateAction) VerificationContext() map[string]any {
 		context["request_id"], context["note"] = a.RequestID, a.Note
 	case "reversal":
 		context["trade_no"], context["note"] = a.TradeNo, a.Note
+	case "promoter_claim_settings":
+		context["can_claim_invitee"] = a.CanClaimInvitee
+		context["daily_claim_limit"] = a.DailyClaimLimit
+		context["monthly_claim_limit"] = a.MonthlyClaimLimit
+	case "revoke_pending_claims":
+		context["days"], context["note"] = a.Days, a.Note
 	}
 	return context
 }
@@ -201,19 +231,28 @@ var (
 	ErrAffiliateInvalidCode  = common.NewMessage("Invalid invitation code")
 	ErrAffiliateCodeNotFound = common.NewMessage("Invalid or unavailable invitation code")
 	ErrAffiliateAlreadyBound = common.NewMessage("An inviter has already been bound to this account")
-	ErrAffiliateBindExpired  = common.NewMessage("Invitation codes can only be bound within 24 hours of registration")
+	ErrAffiliateBindExpired  = common.NewMessage("The inviter binding grace period has expired")
 	ErrAffiliateSelfInvite   = common.NewMessage("You cannot use your own invitation code")
 )
+
+func inviterBindWindowSeconds() int64 {
+	cfg := operation_setting.GetBonusRiskSetting()
+	if cfg.Enabled {
+		return int64(max(cfg.InviterBindGraceDays, 1)) * 86400
+	}
+	return InviterBindWindowSeconds
+}
 
 func inviterBindWindowStatus(inviterID int, createdAt, now int64) InviterBindStatus {
 	if inviterID != 0 || createdAt <= 0 {
 		return InviterBindStatus{}
 	}
-	deadline := createdAt + InviterBindWindowSeconds
+	windowSeconds := inviterBindWindowSeconds()
+	deadline := createdAt + windowSeconds
 	if now > deadline {
 		return InviterBindStatus{}
 	}
-	remaining := min(max(int64(0), deadline-now), InviterBindWindowSeconds)
+	remaining := min(max(int64(0), deadline-now), windowSeconds)
 	return InviterBindStatus{
 		CanBind:          true,
 		Deadline:         deadline,
@@ -230,8 +269,8 @@ func hasPriorInviterChange(tx *gorm.DB, userID int) (bool, error) {
 }
 
 // GetInviterBindStatus reports whether a newly registered user may still bind
-// an invitation code within the 24-hour window. It skips database lookups for
-// users who already have an inviter or are past the window.
+// an invitation code within the active grace window. It skips database lookups
+// for users who already have an inviter or are past the window.
 func GetInviterBindStatus(user *User) InviterBindStatus {
 	if user == nil {
 		return InviterBindStatus{}
@@ -251,12 +290,22 @@ func GetInviterBindStatus(user *User) InviterBindStatus {
 	if changed {
 		return InviterBindStatus{}
 	}
+	cfg := operation_setting.GetBonusRiskSetting()
+	if cfg.Enabled && !cfg.AllowBindAfterPaid && DB.Migrator().HasTable(&TopUp{}) {
+		if paid, err := QueryUserRealPaidCNYWithTx(DB, user.Id); err == nil && paid > 0 {
+			return InviterBindStatus{}
+		}
+	}
 	return status
 }
 
 func GetAffiliateSummary(userID int) (*AffiliateSummary, error) {
+	return GetAffiliateSummaryWithOptions(userID, false)
+}
+
+func GetAffiliateSummaryWithOptions(userID int, includeAdminHealth bool) (*AffiliateSummary, error) {
 	var user User
-	if err := DB.Select("id", "inviter_id", "created_at").First(&user, userID).Error; err != nil {
+	if err := DB.Select("id", "inviter_id", "created_at", "status").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 	result := &AffiliateSummary{AffiliateAccount: AffiliateAccount{UserID: userID}, InviterID: user.InviterId}
@@ -276,53 +325,39 @@ func GetAffiliateSummary(userID int) (*AffiliateSummary, error) {
 	if err := DB.Model(&User{}).Where("inviter_id = ?", userID).Count(&result.InviteCount).Error; err != nil {
 		return nil, err
 	}
-	bindStatus := inviterBindWindowStatus(user.InviterId, user.CreatedAt, common.GetTimestamp())
-	if bindStatus.CanBind {
-		changed, err := hasPriorInviterChange(DB, userID)
-		if err != nil {
-			return nil, err
-		}
-		if changed {
-			bindStatus = InviterBindStatus{}
-		}
-	}
+	bindStatus := GetInviterBindStatus(&user)
 	result.CanBindInviter = bindStatus.CanBind
 	result.InviterBindDeadline = bindStatus.Deadline
 	result.InviterBindRemainingSeconds = bindStatus.RemainingSeconds
+	result.BindGraceExpiresAt = bindStatus.Deadline
+	populateAffiliateBonusMeta(result, &user, includeAdminHealth)
 	return result, nil
 }
 
 // BindInviterByAffCode lets a newly registered user retroactively bind an
-// inviter within 24 hours of account creation. Binding is one-time, cycle-safe,
-// serialized through AffiliateGraphLock, and awards registration invitation
-// bonuses when payment compliance is confirmed. Historical top-up orders are
-// never backfilled for cashback.
+// inviter within the active grace window (7 days when BonusRiskSetting is
+// enabled; 24 hours otherwise). Binding is one-time, cycle-safe, serialized
+// through AffiliateGraphLock, never pays the retired QuotaForInvitee bonus,
+// and never backfills cashback on historical top-up orders.
 func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error) {
 	code := strings.TrimSpace(rawCode)
 	if userID <= 0 || code == "" || len(code) > 32 {
 		return nil, ErrAffiliateInvalidCode
 	}
 
+	cfg := operation_setting.GetBonusRiskSetting()
+	windowSeconds := inviterBindWindowSeconds()
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
-	inviteeBonus := 0
 	inviterBonus := 0
-	if complianceConfirmed {
-		if common.QuotaForInvitee > 0 {
-			if err := common.ValidateWalletQuota(common.QuotaForInvitee); err != nil {
-				return nil, err
-			}
-			inviteeBonus = common.QuotaForInvitee
+	if complianceConfirmed && common.QuotaForInviter > 0 {
+		if err := common.ValidateWalletQuota(common.QuotaForInviter); err != nil {
+			return nil, err
 		}
-		if common.QuotaForInviter > 0 {
-			if err := common.ValidateWalletQuota(common.QuotaForInviter); err != nil {
-				return nil, err
-			}
-			inviterBonus = common.QuotaForInviter
-		}
+		inviterBonus = common.QuotaForInviter
 	}
 
 	var result *BindInviterResult
-	creditedInviteeBonus := 0
+	var bonusSummary *BonusMutationSummary
 	creditedInviterBonus := 0
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -334,9 +369,7 @@ func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error
 		}
 
 		var user User
-		if err := lockForUpdate(tx).
-			Select("id", "status", "inviter_id", "created_at", "quota").
-			First(&user, userID).Error; err != nil {
+		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
 			return err
 		}
 		if user.Status != common.UserStatusEnabled {
@@ -353,8 +386,17 @@ func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error
 			return ErrAffiliateAlreadyBound
 		}
 		now := common.GetTimestamp()
-		if user.CreatedAt <= 0 || now > user.CreatedAt+InviterBindWindowSeconds {
+		if user.CreatedAt <= 0 || now > user.CreatedAt+windowSeconds {
 			return ErrAffiliateBindExpired
+		}
+		if cfg.Enabled && !cfg.AllowBindAfterPaid {
+			paid, err := QueryUserRealPaidCNYWithTx(tx, user.Id)
+			if err != nil {
+				return err
+			}
+			if paid > 0 {
+				return ErrInviterBindAfterPaidDisabled
+			}
 		}
 
 		var inviter User
@@ -418,19 +460,6 @@ func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error
 			return err
 		}
 
-		if inviteeBonus > 0 {
-			res := tx.Model(&User{}).
-				Where("id = ? AND quota <= ?", user.Id, common.MaxWalletQuota-inviteeBonus).
-				Update("quota", gorm.Expr("quota + ?", inviteeBonus))
-			if res.Error != nil {
-				return res.Error
-			}
-			if res.RowsAffected != 1 {
-				return ErrWalletQuotaLimitExceeded
-			}
-			creditedInviteeBonus = inviteeBonus
-		}
-
 		if inviterBonus > 0 {
 			res := tx.Model(&User{}).
 				Where("id = ? AND aff_quota <= ? AND aff_history <= ?",
@@ -464,9 +493,31 @@ func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error
 			inviterName = inviter.Username
 		}
 		result = &BindInviterResult{
-			InviterID:         inviter.Id,
-			InviterName:       inviterName,
-			InviteeBonusQuota: creditedInviteeBonus,
+			InviterID:   inviter.Id,
+			InviterName: inviterName,
+		}
+
+		if cfg.Enabled && cfg.SelfBindTriggersPostReply && cfg.PostReplyBonusQuota > 0 {
+			status, _, credited, err := grantOrPendCampaignBenefitLockedTx(
+				tx, &user, BenefitTypePostReply, cfg.PostReplyBonusQuota,
+				BonusSourceSelfBind, user.Id, "aff:"+code, false, now,
+			)
+			if err != nil {
+				return err
+			}
+			result.RewardState = status
+			result.InviteeBonusQuota = credited
+			if credited > 0 {
+				bonusSummary = &BonusMutationSummary{
+					CreditedQuota: credited,
+					Events: []BonusMutationEvent{{
+						BenefitType:   BenefitTypePostReply,
+						Status:        BonusGrantStatusGranted,
+						Quota:         cfg.PostReplyBonusQuota,
+						UnlockTrigger: BonusUnlockTriggerImmediate,
+					}},
+				}
+			}
 		}
 		return nil
 	})
@@ -474,9 +525,8 @@ func BindInviterByAffCode(userID int, rawCode string) (*BindInviterResult, error
 		return nil, err
 	}
 
-	if creditedInviteeBonus > 0 {
-		syncCreditUserQuotaCache(userID, creditedInviteeBonus, "inviter bind")
-		RecordLog(userID, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(creditedInviteeBonus)}))
+	if bonusSummary != nil {
+		FinalizeBonusMutation(userID, bonusSummary, "self bind post reply bonus")
 	}
 	if creditedInviterBonus > 0 {
 		RecordLog(result.InviterID, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(creditedInviterBonus)}))

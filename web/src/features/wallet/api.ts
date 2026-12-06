@@ -41,6 +41,7 @@ import type {
   WaffoPancakePaymentResponse,
   NanakoPayPaymentRequest,
   NanakoPayPaymentResponse,
+  UserBonusOverviewResponse,
 } from './types'
 
 // ============================================================================
@@ -270,5 +271,13 @@ export async function completeOrder(
   request: CompleteOrderRequest
 ): Promise<ApiResponse> {
   const res = await api.post('/api/user/topup/complete', request)
+  return res.data
+}
+
+/**
+ * Get current user's registration & activity bonus status
+ */
+export async function getUserBonusOverview(): Promise<UserBonusOverviewResponse> {
+  const res = await api.get('/api/user/bonuses')
   return res.data
 }

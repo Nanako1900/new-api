@@ -1,0 +1,203 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { useAuthStore } from '@/stores/auth-store'
+
+import * as walletApi from '../../api'
+import type { UserBonusOverview } from '../../types'
+import { BonusStatusCard } from '../bonus-status-card'
+
+const navigateMock = vi.fn()
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigateMock,
+}))
+
+function renderCard() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <BonusStatusCard />
+    </QueryClientProvider>
+  )
+}
+
+function makeOverview(
+  overrides: Partial<UserBonusOverview> = {}
+): UserBonusOverview {
+  return {
+    enabled: true,
+    trust_tier: 1,
+    has_linuxdo: false,
+    linuxdo_trust_level: 0,
+    linuxdo_min_trust_level: 1,
+    real_paid_cny: 0,
+    unlock_threshold_cny: 5,
+    pending_total_quota: 100000,
+    granted_total_quota: 0,
+    grants: [
+      {
+        benefit_type: 'signup_bonus',
+        configured_quota: 100000,
+        quota: 100000,
+        status: 'pending_unlock',
+        unlock_expires_at: 1900000000,
+      },
+      {
+        benefit_type: 'high_trust_bonus',
+        configured_quota: 300000,
+        quota: 0,
+        status: 'not_claimed',
+      },
+      {
+        benefit_type: 'post_reply',
+        configured_quota: 300000,
+        quota: 0,
+        status: 'not_claimed',
+      },
+      {
+        benefit_type: 'join_group',
+        configured_quota: 300000,
+        quota: 0,
+        status: 'not_claimed',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  navigateMock.mockReset()
+  useAuthStore.setState({
+    auth: {
+      ...useAuthStore.getState().auth,
+      user: {
+        id: 42,
+        username: 'tester',
+        display_name: 'Tester',
+        role: 1,
+        status: 1,
+        email: 'tester@example.com',
+        quota: 0,
+        used_quota: 0,
+        request_count: 0,
+        group: 'default',
+        aff_code: 'ABCD',
+        aff_count: 0,
+        aff_quota: 0,
+        aff_history_quota: 0,
+        inviter_id: 0,
+      },
+    },
+  })
+})
+
+describe('BonusStatusCard', () => {
+  test('renders nothing when bonus risk engine is disabled', async () => {
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview({ enabled: false }),
+    })
+    const { container } = renderCard()
+    await waitFor(() => {
+      expect(walletApi.getUserBonusOverview).toHaveBeenCalledTimes(1)
+      expect(container.firstChild).toBeNull()
+    })
+  })
+
+  test('renders pending unlock alert with LinuxDO bind CTA and 4 bonus buckets', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview(),
+    })
+
+    renderCard()
+
+    expect(
+      await screen.findByText('Registration & Activity Bonuses')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Verification Needed (T1)')).toBeInTheDocument()
+    expect(screen.getByText('Sign-up Bonus')).toBeInTheDocument()
+    expect(screen.getByText('LinuxDO High-Trust Bonus')).toBeInTheDocument()
+    expect(screen.getByText('Post Reply Bonus')).toBeInTheDocument()
+    expect(screen.getByText('Community Group Bonus')).toBeInTheDocument()
+    expect(screen.getByText('Pending Unlock')).toBeInTheDocument()
+
+    const bindBtn = screen.getByRole('button', {
+      name: 'Bind LinuxDO to Unlock',
+    })
+    await user.click(bindBtn)
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/profile' })
+  })
+
+  test('hides pending unlock alert for high-trust users with granted bonuses', async () => {
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview({
+        trust_tier: 3,
+        has_linuxdo: true,
+        linuxdo_trust_level: 2,
+        pending_total_quota: 0,
+        granted_total_quota: 400000,
+        grants: [
+          {
+            benefit_type: 'signup_bonus',
+            configured_quota: 100000,
+            quota: 100000,
+            status: 'granted',
+          },
+          {
+            benefit_type: 'high_trust_bonus',
+            configured_quota: 300000,
+            quota: 300000,
+            status: 'granted',
+          },
+          {
+            benefit_type: 'post_reply',
+            configured_quota: 300000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+          {
+            benefit_type: 'join_group',
+            configured_quota: 300000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+        ],
+      }),
+    })
+
+    renderCard()
+
+    expect(await screen.findByText('High Trust (T3)')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Bind LinuxDO to Unlock' })
+    ).not.toBeInTheDocument()
+    expect(screen.getAllByText('Granted')).toHaveLength(2)
+  })
+})

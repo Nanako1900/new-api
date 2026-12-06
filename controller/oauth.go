@@ -343,6 +343,16 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 	setupLogin(user, migration, c)
 }
 
+func extractLinuxDOProfile(oauthUser *oauth.OAuthUser) (int, bool, bool) {
+	if oauthUser == nil || oauthUser.Extra == nil {
+		return 0, false, false
+	}
+	trustLevel, _ := oauthUser.Extra["trust_level"].(int)
+	active, _ := oauthUser.Extra["active"].(bool)
+	silenced, _ := oauthUser.Extra["silenced"].(bool)
+	return trustLevel, active, silenced
+}
+
 // handleOAuthBind handles binding OAuth account to existing user
 func handleOAuthBind(c *gin.Context, providerName string, provider oauth.Provider, oauthUser *oauth.OAuthUser, flow *model.AuthFlow, state string, match model.AuthFlowMatch) (bool, bool) {
 	identity, ok := middleware.GetSessionAuthIdentity(c)
@@ -370,18 +380,52 @@ func handleOAuthBind(c *gin.Context, providerName string, provider oauth.Provide
 		common.ApiErrorT(c, "This {{provider}} account has already been bound", providerParams(provider.GetName()))
 		return false, false
 	}
+	var bonusSummary *model.BonusMutationSummary
+	var syncConflicts []string
 	_, err = model.ConsumeAuthFlowWithAction(state, match, func(tx *gorm.DB, _ *model.AuthFlow) error {
 		if providerName == "telegram" {
-			return model.BindTelegramForSessionWithTx(tx, identity, oauthUser.ProviderUserID)
+			if err := model.BindTelegramForSessionWithTx(tx, identity, oauthUser.ProviderUserID); err != nil {
+				return err
+			}
+			syncConflicts, err = model.SyncUserGrantedBenefitClaimsTx(tx, identity.UserID)
+			return err
 		}
 		if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
-			return model.UpdateUserOAuthBindingForSessionWithTx(tx, identity, custom.GetProviderId(), oauthUser.ProviderUserID)
+			if err := model.UpdateUserOAuthBindingForSessionWithTx(tx, identity, custom.GetProviderId(), oauthUser.ProviderUserID); err != nil {
+				return err
+			}
+			syncConflicts, err = model.SyncUserGrantedBenefitClaimsTx(tx, identity.UserID)
+			return err
 		}
-		return model.UpdateUserBindColumnForSessionWithTx(tx, identity, provider.ProviderUserIDColumn(), oauthUser.ProviderUserID)
+		if err := model.UpdateUserBindColumnForSessionWithTx(tx, identity, provider.ProviderUserIDColumn(), oauthUser.ProviderUserID); err != nil {
+			return err
+		}
+		if providerName == "linuxdo" {
+			trustLevel, active, silenced := extractLinuxDOProfile(oauthUser)
+			bonusSummary, err = model.OnLinuxDOVerifiedWithTx(tx, identity.UserID, oauthUser.ProviderUserID, trustLevel, active, silenced, true)
+			if bonusSummary != nil {
+				syncConflicts = bonusSummary.SyncConflicts
+			}
+			return err
+		}
+		syncConflicts, err = model.SyncUserGrantedBenefitClaimsTx(tx, identity.UserID)
+		return err
 	})
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return false, false
+	}
+	model.FinalizeBonusMutation(identity.UserID, bonusSummary, "linuxdo bind bonus")
+	if (bonusSummary != nil && len(bonusSummary.Events) > 0) || len(syncConflicts) > 0 {
+		credited := 0
+		if bonusSummary != nil {
+			credited = bonusSummary.CreditedQuota
+		}
+		recordUserSecurityAudit(c, identity.UserID, "user.bonus_sync", map[string]any{
+			"provider":       providerName,
+			"credited_quota": credited,
+			"sync_conflicts": syncConflicts,
+		})
 	}
 	user, err := model.GetUserById(identity.UserID, false)
 	if err != nil {
@@ -415,6 +459,20 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		// Check if user has been deleted
 		if user.Id == 0 {
 			return nil, nil, &OAuthUserDeletedError{}
+		}
+		if provider.ProviderUserIDColumn() == "linux_do_id" && user.Status == common.UserStatusEnabled {
+			trustLevel, active, silenced := extractLinuxDOProfile(oauthUser)
+			var bonusSummary *model.BonusMutationSummary
+			if txErr := model.DB.Transaction(func(tx *gorm.DB) error {
+				var err error
+				bonusSummary, err = model.OnLinuxDOVerifiedWithTx(tx, user.Id, oauthUser.ProviderUserID, trustLevel, active, silenced, false)
+				return err
+			}); txErr != nil {
+				common.SysError(common.LogText("[OAuth-LinuxDO] failed to refresh trust level/bonuses for user %d: %s", user.Id, txErr.Error()))
+			} else {
+				user.LinuxDOTrustLevel = trustLevel
+				model.FinalizeBonusMutation(user.Id, bonusSummary, "linuxdo login bonus")
+			}
 		}
 		return user, nil, nil
 	}
@@ -512,7 +570,9 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	}
 	user.Role = common.RoleCommonUser
 	user.Status = common.UserStatusEnabled
-	user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
+	if c != nil && c.Request != nil {
+		user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
+	}
 
 	// Handle affiliate code
 	inviterId := 0
@@ -521,7 +581,18 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	}
 	user.InviterId = inviterId
 
+	signupBonusCtx := model.SignupBonusContext{Source: model.BonusSourceSignup}
+	if provider.ProviderUserIDColumn() == "linux_do_id" {
+		trustLevel, active, silenced := extractLinuxDOProfile(oauthUser)
+		user.LinuxDOTrustLevel = trustLevel
+		signupBonusCtx.LinuxDOVerified = true
+		signupBonusCtx.LinuxDOActive = active
+		signupBonusCtx.LinuxDOSilenced = silenced
+		signupBonusCtx.LinuxDOTrustLevel = trustLevel
+	}
+
 	// Use transaction to ensure user creation and OAuth binding are atomic
+	var bonusSummary *model.BonusMutationSummary
 	if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
 		// Custom provider: create user and binding in a transaction
 		err := model.UserCreationTransaction(func(tx *gorm.DB) error {
@@ -540,12 +611,15 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 				return err
 			}
 
-			return nil
+			var err error
+			bonusSummary, err = model.EvaluateAndGrantSignupBonusesTx(tx, user, signupBonusCtx)
+			return err
 		})
 		if err != nil {
 			return nil, nil, err
 		}
 
+		model.FinalizeBonusMutation(user.Id, bonusSummary, "oauth signup bonus")
 		// Perform post-transaction tasks (logs, sidebar config, inviter rewards)
 		user.FinalizeOAuthUserCreation(inviterId)
 	} else {
@@ -559,22 +633,26 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 			// Set the provider user ID on the user model and update
 			provider.SetProviderUserID(user, oauthUser.ProviderUserID)
 			if err := tx.Model(user).Updates(map[string]any{
-				"github_id":   user.GitHubId,
-				"discord_id":  user.DiscordId,
-				"oidc_id":     user.OidcId,
-				"linux_do_id": user.LinuxDOId,
-				"wechat_id":   user.WeChatId,
-				"telegram_id": user.TelegramId,
+				"github_id":            user.GitHubId,
+				"discord_id":           user.DiscordId,
+				"oidc_id":              user.OidcId,
+				"linux_do_id":          user.LinuxDOId,
+				"linux_do_trust_level": user.LinuxDOTrustLevel,
+				"wechat_id":            user.WeChatId,
+				"telegram_id":          user.TelegramId,
 			}).Error; err != nil {
 				return err
 			}
 
-			return nil
+			var err error
+			bonusSummary, err = model.EvaluateAndGrantSignupBonusesTx(tx, user, signupBonusCtx)
+			return err
 		})
 		if err != nil {
 			return nil, nil, err
 		}
 
+		model.FinalizeBonusMutation(user.Id, bonusSummary, "oauth signup bonus")
 		// Perform post-transaction tasks
 		user.FinalizeOAuthUserCreation(inviterId)
 	}

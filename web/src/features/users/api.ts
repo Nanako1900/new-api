@@ -37,6 +37,9 @@ import type {
   IPRiskUsersResult,
   BatchDisableUsersPayload,
   BatchDisableUsersResult,
+  CampaignRewardRequestPayload,
+  CampaignRewardPreviewResult,
+  CampaignRewardGrantResult,
   ApiResponse,
 } from './types'
 
@@ -320,6 +323,29 @@ export async function batchDisableUsers(
 ): Promise<ApiResponse<BatchDisableUsersResult>> {
   const res = await api.post(
     '/api/user/batch_disable',
+    payload,
+    securityProofConfig(proofToken)
+  )
+  return res.data
+}
+
+// ============================================================================
+// Admin Activity Campaign Reward APIs
+// ============================================================================
+
+export async function previewCampaignRewards(
+  payload: CampaignRewardRequestPayload
+): Promise<ApiResponse<CampaignRewardPreviewResult>> {
+  const res = await api.post('/api/user/campaign_rewards/preview', payload)
+  return res.data
+}
+
+export async function grantCampaignRewards(
+  payload: CampaignRewardRequestPayload,
+  proofToken: string
+): Promise<ApiResponse<CampaignRewardGrantResult>> {
+  const res = await api.post(
+    '/api/user/campaign_rewards/grant',
     payload,
     securityProofConfig(proofToken)
   )

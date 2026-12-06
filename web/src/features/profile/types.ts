@@ -230,6 +230,10 @@ export interface CheckinStats {
 export interface CheckinStatusResponse {
   /** Whether check-in feature is enabled */
   enabled: boolean
+  /** Whether daily check-in requires Trust Tier T3 */
+  require_t3?: boolean
+  /** Whether the current user satisfies the T3 check-in gate */
+  t3_eligible?: boolean
   /** Check-in statistics */
   stats: CheckinStats
 }

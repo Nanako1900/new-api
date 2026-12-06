@@ -243,7 +243,61 @@ export interface BatchDisableUsersResult {
 }
 
 // ============================================================================
+// Admin Activity Campaign Reward Types
+// ============================================================================
+
+export type CampaignBenefitType = 'post_reply' | 'join_group'
+
+export interface CampaignRewardRequestPayload {
+  benefit_type: CampaignBenefitType
+  user_ids: number[]
+  override_unlock: boolean
+  note?: string
+}
+
+export interface CampaignRewardPreviewItem {
+  user_id: number
+  username: string
+  display_name: string
+  status: number
+  trust_tier: number
+  has_linuxdo: boolean
+  existing_status: string
+  predicted_outcome: string
+  quota: number
+  reason?: string
+}
+
+export interface CampaignRewardPreviewResult {
+  benefit_type: CampaignBenefitType
+  configured_quota: number
+  override_unlock: boolean
+  items: CampaignRewardPreviewItem[]
+}
+
+export interface CampaignRewardGrantItem {
+  user_id: number
+  outcome: string
+  quota: number
+  reason?: string
+}
+
+export interface CampaignRewardGrantResult {
+  benefit_type: CampaignBenefitType
+  granted_count: number
+  pending_unlock_count: number
+  skipped_count: number
+  failed_count: number
+  results: CampaignRewardGrantItem[]
+}
+
+// ============================================================================
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete' | 'ip-risk'
+export type UsersDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'ip-risk'
+  | 'campaign-reward'

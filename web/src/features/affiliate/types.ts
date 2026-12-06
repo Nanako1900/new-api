@@ -16,6 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+export interface PromoterHealthMetrics {
+  total_claims: number
+  bound_users: number
+  pending_unlock_grants: number
+  granted_rewards: number
+  t3_user_count: number
+  paid_user_count: number
+  banned_user_count: number
+}
+
 export interface AffiliateSummary {
   user_id: number
   inviter_id: number
@@ -29,12 +39,42 @@ export interface AffiliateSummary {
   can_bind_inviter?: boolean
   inviter_bind_deadline?: number
   inviter_bind_remaining_seconds?: number
+  bind_grace_expires_at?: number
+  can_claim_invitee?: number
+  daily_claim_limit?: number
+  monthly_claim_limit?: number
+  effective_daily_claim_limit?: number
+  effective_monthly_claim_limit?: number
+  daily_claims_used?: number
+  monthly_claims_used?: number
+  promoter_health?: PromoterHealthMetrics
 }
 
 export interface BindInviterResult {
   inviter_id: number
   inviter_name: string
   invitee_bonus_quota: number
+  reward_status?: string
+}
+
+export interface PromoterClaimResult {
+  claim_id: number
+  target_user_id: number
+  target_display_name_masked: string
+  attribution_status: string
+  reward_status: string
+  result_code: string
+  remaining_daily_quota: number
+}
+
+export interface PromoterClaimListItem {
+  id: number
+  target_user_id: number
+  target_display_name_masked: string
+  attribution_status: string
+  reward_status: string
+  note: string
+  created_at: number
 }
 
 export interface AffiliateEntry {
@@ -68,6 +108,19 @@ export type AffiliateAction =
       note: string
     }
   | { user_id: number; action: 'reversal'; trade_no: string; note: string }
+  | {
+      user_id: number
+      action: 'promoter_claim_settings'
+      can_claim_invitee: number
+      daily_claim_limit: number
+      monthly_claim_limit: number
+    }
+  | {
+      user_id: number
+      action: 'revoke_pending_claims'
+      days: number
+      note: string
+    }
 
 export interface AffiliatePage<T> {
   items: T[]

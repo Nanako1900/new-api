@@ -109,6 +109,7 @@ export function BindInviterSection(props: BindInviterSectionProps) {
       }
 
       await queryClient.invalidateQueries({ queryKey: ['affiliate'] })
+      await queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
       await props.onBound?.(result)
 
       if (result.invitee_bonus_quota > 0) {

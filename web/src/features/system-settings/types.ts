@@ -282,7 +282,6 @@ export type ModelSettings = {
 export type BillingSettings = {
   QuotaForNewUser: number
   QuotaForInviter: number
-  QuotaForInvitee: number
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.trust_quota_usd': number
@@ -389,6 +388,32 @@ export type BillingSettings = {
   'checkin_setting.pity_count': number
   'checkin_setting.leaderboard_enabled': boolean
   'checkin_setting.leaderboard_mask_name': boolean
+  'bonus_risk_setting.enabled': boolean
+  'bonus_risk_setting.signup_bonus_quota': number
+  'bonus_risk_setting.high_trust_bonus_quota': number
+  'bonus_risk_setting.post_reply_bonus_quota': number
+  'bonus_risk_setting.join_group_bonus_quota': number
+  'bonus_risk_setting.linuxdo_min_trust_level_for_bonus': number
+  'bonus_risk_setting.first_paid_unlock_threshold_cny': number
+  'bonus_risk_setting.pending_unlock_expire_days': number
+  'bonus_risk_setting.high_pressure_mode': boolean
+  'bonus_risk_setting.subnet_signup_bonus_limit_7d': number
+  'bonus_risk_setting.block_disposable_email': boolean
+  'bonus_risk_setting.custom_domain_daily_register_limit': number
+  'bonus_risk_setting.trusted_email_domains': string[]
+  'bonus_risk_setting.disposable_email_domains': string[]
+  'bonus_risk_setting.inviter_bind_grace_days': number
+  'bonus_risk_setting.allow_bind_after_paid': boolean
+  'bonus_risk_setting.self_bind_triggers_post_reply': boolean
+  'bonus_risk_setting.default_promoter_daily_limit': number
+  'bonus_risk_setting.default_promoter_monthly_limit': number
+  'bonus_risk_setting.block_same_subnet_promoter_claim': boolean
+  'bonus_risk_setting.checkin_require_t3': boolean
+  'bonus_risk_setting.zero_paid_guard_enabled': boolean
+  'bonus_risk_setting.zero_paid_guard_apply_to_t3': boolean
+  'bonus_risk_setting.zero_paid_max_rpm': number
+  'bonus_risk_setting.zero_paid_max_concurrency': number
+  'bonus_risk_setting.zero_paid_blocked_models': string[]
 }
 
 export type OperationsSettings = {

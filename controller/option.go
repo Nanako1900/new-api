@@ -204,7 +204,12 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
-	case "QuotaForInviter", "QuotaForInvitee":
+	case "QuotaForInvitee":
+		if isPositiveOptionValue(option.Value.(string)) {
+			common.ApiErrorT(c, "Invitation code extra bonus has been removed")
+			return
+		}
+	case "QuotaForInviter":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
 			return

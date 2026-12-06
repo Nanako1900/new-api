@@ -242,7 +242,9 @@ func writeRegistrationError(c *gin.Context, err error) bool {
 		common.ApiErrorT(c, "Email verification expired or is invalid. Please verify your email again.")
 	case errors.Is(err, model.ErrEmailAlreadyTaken):
 		common.ApiErrorT(c, "Email address is already in use")
-	case errors.Is(err, service.ErrAccountEmailInvalid), errors.Is(err, service.ErrAccountEmailRestricted),
+	case errors.Is(err, model.ErrCustomDomainRegisterLimit):
+		common.ApiError(c, err)
+	case errors.Is(err, service.ErrAccountEmailInvalid), errors.Is(err, service.ErrAccountEmailRestricted), errors.Is(err, service.ErrAccountEmailDisposable),
 		errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrPasswordLegacyLimit):
 		writeSecurityOperationError(c, err)
 	default:
@@ -1308,6 +1310,10 @@ func TopUp(c *gin.Context) {
 	}
 	quota, err := model.Redeem(req.Key, id)
 	if err != nil {
+		if errors.Is(err, model.ErrRedemptionCampaignClaimed) || errors.Is(err, model.ErrRedemptionTrustTierRequired) {
+			common.ApiError(c, err)
+			return
+		}
 		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
 		common.ApiErrorT(c, "Redemption failed, please try again later")
 		logger.LogError(c, common.LogText("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))

@@ -171,6 +171,11 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/cache_subsidy", controller.GetUserCacheSubsidies)
 				selfRoute.POST("/cache_subsidy/claim", middleware.UserCriticalRateLimit("cache_subsidy"), middleware.CaptchaGate(middleware.CaptchaScopeCacheSubsidy), controller.ClaimUserCacheSubsidy)
 
+				// Registration & activity bonuses and promoter referral claims
+				selfRoute.GET("/bonuses", controller.GetSelfBonuses)
+				selfRoute.POST("/affiliate/claims", middleware.UserCriticalRateLimit("affiliate-promoter-claim"), controller.ClaimAffiliateInvitee)
+				selfRoute.GET("/affiliate/claims", controller.GetSelfAffiliateClaims)
+
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
@@ -186,6 +191,8 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/ip_risk/clusters", controller.GetIPRiskClusters)
 				adminRoute.GET("/ip_risk/users", controller.GetIPRiskUsers)
 				adminRoute.POST("/batch_disable", middleware.UserCriticalRateLimit("admin-user-batch"), controller.BatchDisableUsers)
+				adminRoute.POST("/campaign_rewards/preview", controller.PreviewCampaignRewards)
+				adminRoute.POST("/campaign_rewards/grant", middleware.UserCriticalRateLimit("admin-user-batch"), controller.GrantCampaignRewards)
 				adminRoute.GET("/:id/oauth/bindings", controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
