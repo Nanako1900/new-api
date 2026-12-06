@@ -22,7 +22,6 @@ export const STATIC_I18N_KEYS = [
   'Check-in quota must be a non-negative integer',
   'High-tier probability must be between 0 and 100',
   'Pity count must be a non-negative integer',
-  'Daily check-in (pity bonus), received {{quota}}',
   'Invalid invitation code',
   'Invalid or unavailable invitation code',
   'An inviter has already been bound to this account',
