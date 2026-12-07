@@ -67,6 +67,19 @@ function renderBonusRiskSection(
     zeroPaidMaxRPM: 10,
     zeroPaidMaxConcurrency: 2,
     zeroPaidBlockedModels: [],
+    trustScoreLinuxDOTL0: 55,
+    trustScoreLinuxDOTL1: 70,
+    trustScoreLinuxDOTL2: 80,
+    trustScoreLinuxDOTL3: 90,
+    trustScoreLinuxDOTL4: 95,
+    trustScoreStandardIdentity: 40,
+    trustScoreCustomDomain: 15,
+    trustScoreRealPaidBonus: 40,
+    trustScoreDuplicateIdentityPenalty: 25,
+    trustScoreSubnetClusterPenalty: 20,
+    trustScoreSubnetClusterThreshold: 2,
+    promoterAutoSuspendMinClaims: 10,
+    promoterAutoSuspendBadRatePercent: 30,
     ...overrides,
   }
 
@@ -171,6 +184,51 @@ describe('BonusRiskSettingsSection', () => {
     })
   })
 
+  test('validates monotonic LinuxDO trust scores and submits trust and promoter governance options even when bonus engine is off', async () => {
+    const user = userEvent.setup()
+    renderBonusRiskSection({ enabled: false })
+
+    const tl1Input = await screen.findByLabelText(
+      'LinuxDO TL1 Initial Trust Score'
+    )
+    await user.clear(tl1Input)
+    await user.type(tl1Input, '40')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bonus and risk settings' })
+    )
+    expect(
+      await screen.findByText(
+        'Higher LinuxDO trust levels must have a score greater than or equal to lower levels'
+      )
+    ).toBeVisible()
+    expect(api.put).not.toHaveBeenCalled()
+
+    await user.clear(tl1Input)
+    await user.type(tl1Input, '75')
+
+    const badRateInput = screen.getByLabelText(
+      'Promoter Auto-Suspend Bad Invitee Rate (%)'
+    )
+    await user.clear(badRateInput)
+    await user.type(badRateInput, '25')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bonus and risk settings' })
+    )
+
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'bonus_risk_setting.trust_score_linuxdo_tl1',
+        value: '75',
+      })
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent',
+        value: '25',
+      })
+    })
+  })
+
   test('QuotaSettingsSection no longer renders removed Invitee Reward field', async () => {
     function QuotaFixture() {
       const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -195,7 +253,10 @@ describe('BonusRiskSettingsSection', () => {
       )
     }
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     })
     const router = createRouter({
       routeTree: createRootRoute({ component: QuotaFixture }),

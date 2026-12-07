@@ -27,6 +27,8 @@ const (
 	maxZeroPaidConcurrency         = 100
 	maxZeroPaidBlockedModels       = 500
 	maxModelNameLen                = 128
+	maxTrustScoreValue             = 100
+	maxPromoterAutoSuspendClaims   = 1000
 )
 
 // DefaultTrustedEmailDomains lists mainstream email providers that qualify for
@@ -136,36 +138,63 @@ type BonusRiskSetting struct {
 	ZeroPaidMaxRPM         int      `json:"zero_paid_max_rpm"`
 	ZeroPaidMaxConcurrency int      `json:"zero_paid_max_concurrency"`
 	ZeroPaidBlockedModels  []string `json:"zero_paid_blocked_models"`
+	// Unified registration trust score & gentle promoter auto-suspension
+	TrustScoreLinuxDOTL0               int `json:"trust_score_linuxdo_tl0"`
+	TrustScoreLinuxDOTL1               int `json:"trust_score_linuxdo_tl1"`
+	TrustScoreLinuxDOTL2               int `json:"trust_score_linuxdo_tl2"`
+	TrustScoreLinuxDOTL3               int `json:"trust_score_linuxdo_tl3"`
+	TrustScoreLinuxDOTL4               int `json:"trust_score_linuxdo_tl4"`
+	TrustScoreStandardIdentity         int `json:"trust_score_standard_identity"`
+	TrustScoreCustomDomain             int `json:"trust_score_custom_domain"`
+	TrustScoreRealPaidBonus            int `json:"trust_score_real_paid_bonus"`
+	TrustScoreDuplicateIdentityPenalty int `json:"trust_score_duplicate_identity_penalty"`
+	TrustScoreSubnetClusterPenalty     int `json:"trust_score_subnet_cluster_penalty"`
+	TrustScoreSubnetClusterThreshold   int `json:"trust_score_subnet_cluster_threshold"`
+	PromoterAutoSuspendMinClaims       int `json:"promoter_auto_suspend_min_claims"`
+	PromoterAutoSuspendBadRatePercent  int `json:"promoter_auto_suspend_bad_rate_percent"`
 }
 
 func defaultBonusRiskSetting() BonusRiskSetting {
 	return BonusRiskSetting{
-		Enabled:                        false,
-		SignupBonusQuota:               0,
-		HighTrustBonusQuota:            0,
-		PostReplyBonusQuota:            0,
-		JoinGroupBonusQuota:            0,
-		LinuxDOMinTrustLevelForBonus:   1,
-		FirstPaidUnlockThresholdCNY:    5,
-		PendingUnlockExpireDays:        30,
-		HighPressureMode:               false,
-		SubnetSignupBonusLimit7d:       1,
-		BlockDisposableEmail:           true,
-		CustomDomainDailyRegisterLimit: 3,
-		TrustedEmailDomains:            slices.Clone(DefaultTrustedEmailDomains),
-		DisposableEmailDomains:         []string{},
-		InviterBindGraceDays:           7,
-		AllowBindAfterPaid:             false,
-		SelfBindTriggersPostReply:      false,
-		DefaultPromoterDailyLimit:      20,
-		DefaultPromoterMonthlyLimit:    200,
-		BlockSameSubnetPromoterClaim:   true,
-		CheckinRequireT3:               true,
-		ZeroPaidGuardEnabled:           true,
-		ZeroPaidGuardApplyToT3:         false,
-		ZeroPaidMaxRPM:                 6,
-		ZeroPaidMaxConcurrency:         2,
-		ZeroPaidBlockedModels:          []string{},
+		Enabled:                            false,
+		SignupBonusQuota:                   0,
+		HighTrustBonusQuota:                0,
+		PostReplyBonusQuota:                0,
+		JoinGroupBonusQuota:                0,
+		LinuxDOMinTrustLevelForBonus:       1,
+		FirstPaidUnlockThresholdCNY:        5,
+		PendingUnlockExpireDays:            30,
+		HighPressureMode:                   false,
+		SubnetSignupBonusLimit7d:           1,
+		BlockDisposableEmail:               true,
+		CustomDomainDailyRegisterLimit:     3,
+		TrustedEmailDomains:                slices.Clone(DefaultTrustedEmailDomains),
+		DisposableEmailDomains:             []string{},
+		InviterBindGraceDays:               7,
+		AllowBindAfterPaid:                 false,
+		SelfBindTriggersPostReply:          false,
+		DefaultPromoterDailyLimit:          20,
+		DefaultPromoterMonthlyLimit:        200,
+		BlockSameSubnetPromoterClaim:       true,
+		CheckinRequireT3:                   true,
+		ZeroPaidGuardEnabled:               true,
+		ZeroPaidGuardApplyToT3:             false,
+		ZeroPaidMaxRPM:                     6,
+		ZeroPaidMaxConcurrency:             2,
+		ZeroPaidBlockedModels:              []string{},
+		TrustScoreLinuxDOTL0:               55,
+		TrustScoreLinuxDOTL1:               70,
+		TrustScoreLinuxDOTL2:               80,
+		TrustScoreLinuxDOTL3:               90,
+		TrustScoreLinuxDOTL4:               95,
+		TrustScoreStandardIdentity:         40,
+		TrustScoreCustomDomain:             15,
+		TrustScoreRealPaidBonus:            40,
+		TrustScoreDuplicateIdentityPenalty: 25,
+		TrustScoreSubnetClusterPenalty:     20,
+		TrustScoreSubnetClusterThreshold:   2,
+		PromoterAutoSuspendMinClaims:       10,
+		PromoterAutoSuspendBadRatePercent:  30,
 	}
 }
 
@@ -370,6 +399,29 @@ func ValidateBonusRiskOption(key, value string) error {
 		limit, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || limit < 0 || limit > maxZeroPaidConcurrency {
 			return common.NewMessage("Zero-paid max concurrency must be between 0 and 100")
+		}
+		return nil
+	case "trust_score_linuxdo_tl0",
+		"trust_score_linuxdo_tl1",
+		"trust_score_linuxdo_tl2",
+		"trust_score_linuxdo_tl3",
+		"trust_score_linuxdo_tl4",
+		"trust_score_standard_identity",
+		"trust_score_custom_domain",
+		"trust_score_real_paid_bonus",
+		"trust_score_duplicate_identity_penalty",
+		"trust_score_subnet_cluster_penalty",
+		"trust_score_subnet_cluster_threshold",
+		"promoter_auto_suspend_bad_rate_percent":
+		v, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || v < 0 || v > maxTrustScoreValue {
+			return common.NewMessage("Trust score setting must be an integer between 0 and 100")
+		}
+		return nil
+	case "promoter_auto_suspend_min_claims":
+		v, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || v < 1 || v > maxPromoterAutoSuspendClaims {
+			return common.NewMessage("Promoter auto-suspend minimum claims must be between 1 and 1000")
 		}
 		return nil
 	case "zero_paid_blocked_models":

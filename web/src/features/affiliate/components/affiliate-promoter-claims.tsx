@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -115,6 +116,7 @@ export function AffiliatePromoterClaims(props: { summary: AffiliateSummary }) {
   const dailyUsed = props.summary.daily_claims_used ?? 0
   const monthlyLimit = props.summary.effective_monthly_claim_limit ?? 0
   const monthlyUsed = props.summary.monthly_claims_used ?? 0
+  const isSuspended = (props.summary.claim_suspended_at ?? 0) > 0
   const totalPages = Math.max(
     1,
     Math.ceil((claimsQuery.data?.total ?? 0) / AFFILIATE_PAGE_SIZE)
@@ -153,6 +155,17 @@ export function AffiliatePromoterClaims(props: { summary: AffiliateSummary }) {
         </div>
       </div>
 
+      {isSuspended && (
+        <Alert variant='destructive'>
+          <AlertTitle>{t('Declaration privilege suspended')}</AlertTitle>
+          <AlertDescription>
+            {t(
+              'Your invitee declaration privilege is temporarily suspended pending administrator review'
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+
       <form
         onSubmit={handleSubmit}
         className='grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)_auto] sm:items-end'
@@ -165,21 +178,23 @@ export function AffiliatePromoterClaims(props: { summary: AffiliateSummary }) {
             placeholder={t('e.g. 10482')}
             value={targetUserId}
             onChange={(event) => setTargetUserId(event.target.value)}
-            disabled={claimMutation.isPending}
+            disabled={claimMutation.isPending || isSuspended}
           />
         </div>
         <div className='space-y-1.5'>
-          <Label htmlFor='promoter-claim-note'>{t('Thread note (optional)')}</Label>
+          <Label htmlFor='promoter-claim-note'>
+            {t('Thread note (optional)')}
+          </Label>
           <Input
             id='promoter-claim-note'
             maxLength={255}
             placeholder={t('e.g. linux.do #128')}
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            disabled={claimMutation.isPending}
+            disabled={claimMutation.isPending || isSuspended}
           />
         </div>
-        <Button type='submit' disabled={claimMutation.isPending}>
+        <Button type='submit' disabled={claimMutation.isPending || isSuspended}>
           {t('Declare User ID')}
         </Button>
       </form>

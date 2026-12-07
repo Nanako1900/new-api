@@ -179,6 +179,19 @@ const defaultBillingSettings: BillingSettings = {
   'bonus_risk_setting.zero_paid_max_rpm': 6,
   'bonus_risk_setting.zero_paid_max_concurrency': 2,
   'bonus_risk_setting.zero_paid_blocked_models': [],
+  'bonus_risk_setting.trust_score_linuxdo_tl0': 55,
+  'bonus_risk_setting.trust_score_linuxdo_tl1': 70,
+  'bonus_risk_setting.trust_score_linuxdo_tl2': 80,
+  'bonus_risk_setting.trust_score_linuxdo_tl3': 90,
+  'bonus_risk_setting.trust_score_linuxdo_tl4': 95,
+  'bonus_risk_setting.trust_score_standard_identity': 40,
+  'bonus_risk_setting.trust_score_custom_domain': 15,
+  'bonus_risk_setting.trust_score_real_paid_bonus': 40,
+  'bonus_risk_setting.trust_score_duplicate_identity_penalty': 25,
+  'bonus_risk_setting.trust_score_subnet_cluster_penalty': 20,
+  'bonus_risk_setting.trust_score_subnet_cluster_threshold': 2,
+  'bonus_risk_setting.promoter_auto_suspend_min_claims': 10,
+  'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent': 30,
 }
 
 export function BillingSettings() {

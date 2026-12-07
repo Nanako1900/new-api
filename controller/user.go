@@ -285,10 +285,7 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Username cannot contain @")
 		return
 	}
-	inviterId := 0
-	if request.AffCode != "" {
-		inviterId, _ = model.GetUserIdByAffCode(request.AffCode)
-	}
+	inviterId := model.ResolveInviterIDForSignup(request.AffCode)
 	user := model.User{
 		Username:    username,
 		Password:    request.Password,

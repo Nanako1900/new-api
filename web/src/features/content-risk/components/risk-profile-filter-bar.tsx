@@ -28,11 +28,19 @@ import {
   LogsFilterToolbar,
 } from '@/features/usage-logs/components/logs-filter-toolbar'
 
-import { RISK_LEVEL_PRESENTATION, RISK_LEVELS } from '../constants'
+import {
+  RISK_LEVEL_PRESENTATION,
+  RISK_LEVELS,
+  TRUST_TIER_FILTER_LABEL_KEYS,
+  TRUST_TIERS,
+} from '../constants'
 import type { RiskProfile, RiskProfileFilters } from '../types'
 
 type FilterPatch = Partial<
-  Pick<RiskProfileFilters, 'level' | 'trusted' | 'user_id' | 'username'>
+  Pick<
+    RiskProfileFilters,
+    'level' | 'trusted' | 'trust_tier' | 'user_id' | 'username'
+  >
 >
 
 // The typed text of the inputs, tied to the applied values it started from.
@@ -101,13 +109,25 @@ export function RiskProfileFilterBar(props: {
     { value: 'true', label: t('Trusted') },
     { value: 'false', label: t('Not trusted') },
   ]
+  const trustTierOptions = [
+    { value: 'all', label: t('All trust tiers') },
+    ...TRUST_TIERS.map((tier) => ({
+      value: String(tier),
+      label: t(TRUST_TIER_FILTER_LABEL_KEYS[tier]),
+    })),
+  ]
   let trustValue = 'all'
   if (props.filters.trusted !== undefined) {
     trustValue = String(props.filters.trusted)
   }
+  const trustTierValue =
+    props.filters.trust_tier === undefined
+      ? 'all'
+      : String(props.filters.trust_tier)
   const filterCount = [
     props.filters.level,
     props.filters.trusted,
+    props.filters.trust_tier,
     props.filters.user_id,
     props.filters.username,
   ].filter((value) => value !== undefined).length
@@ -142,6 +162,24 @@ export function RiskProfileFilterBar(props: {
                 })
               }}
               aria-label={t('Trusted')}
+              className='w-full'
+            />
+          </LogsFilterField>
+          <LogsFilterField>
+            <Combobox
+              options={trustTierOptions}
+              value={trustTierValue}
+              onValueChange={(value) => {
+                if (value === null) return
+                const parsed = Number(value)
+                props.onChange({
+                  trust_tier:
+                    value === 'all' || !Number.isInteger(parsed)
+                      ? undefined
+                      : parsed,
+                })
+              }}
+              aria-label={t('Trust tier')}
               className='w-full'
             />
           </LogsFilterField>

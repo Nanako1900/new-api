@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -349,6 +350,131 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 				assert.True(t, res.Profile.WatchActive)
 				assert.Equal(t, 1, res.Profile.EscalationCount)
 				assert.Equal(t, contentRiskTestStart+60+7200, res.Profile.WatchLockedUntil)
+			})
+			t.Run("unified trust score, linuxdo levels, anti-sybil penalties, and gentle promoter suspension", func(t *testing.T) {
+				require.NoError(t, DB.AutoMigrate(&BenefitClaim{}, &UserBonusGrant{}, &AffiliateInviteeClaim{}))
+				now := common.GetTimestamp()
+
+				// LinuxDO users are differentiated by TL0..TL4; invitation never alters TrustScore.
+				inviter := User{Id: 900, Username: "trust-inviter", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, LinuxDOId: "ld-900", LinuxDOTrustLevel: 4, AffCode: "INV900", CreatedAt: now - 86400}
+				require.NoError(t, DB.Create(&inviter).Error)
+				assert.Equal(t, 900, ResolveInviterIDForSignup("INV900"))
+				assert.Equal(t, 0, ResolveInviterIDForSignup("inv900"), "exact case match enforced across all dialects")
+
+				tlScores := map[int]int{0: 55, 1: 70, 2: 80, 3: 90, 4: 95}
+				for tl, want := range tlScores {
+					u := User{Id: 901 + tl, Username: fmt.Sprintf("trust-ld-%d", tl), Role: common.RoleCommonUser, Status: common.UserStatusEnabled, LinuxDOId: fmt.Sprintf("ld-%d", 901+tl), LinuxDOTrustLevel: tl, AffCode: fmt.Sprintf("ld-%d", 901+tl), CreatedAt: now}
+					require.NoError(t, DB.Create(&u).Error)
+					snap, err := EvaluateUserTrustSnapshotWithTx(DB, &u, nil)
+					require.NoError(t, err)
+					assert.Equal(t, want, snap.TrustScore, "TL%d", tl)
+					if tl >= 1 {
+						assert.Equal(t, TrustTierT3, snap.EffectiveTrustTier, "TL%d should be T3", tl)
+					} else {
+						assert.Equal(t, TrustTierT2, snap.EffectiveTrustTier, "TL0 should stay T2")
+					}
+				}
+
+				// Low-cost custom domain invited by a TL4 user STILL gets low score (inviter decoupled).
+				customInvited := User{Id: 910, Username: "trust-custom", Email: "a@custom-domain.example", InviterId: inviter.Id, RegisterIP: "198.51.100.10", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "c910", CreatedAt: now - 30*86400}
+				require.NoError(t, DB.Create(&customInvited).Error)
+				snap, err := EvaluateUserTrustSnapshotWithTx(DB, &customInvited, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 15, snap.TrustScore, "inviter and 30d age do not inflate custom-domain score")
+				assert.Equal(t, TrustTierT1, snap.EffectiveTrustTier)
+
+				// Real payment >= threshold boosts custom-domain user into T3.
+				require.NoError(t, DB.Create(&TopUp{UserId: customInvited.Id, Amount: 5, Money: 5, TradeNo: "trust-paid-910", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess}).Error)
+				snap, err = EvaluateUserTrustSnapshotWithTx(DB, &customInvited, nil)
+				require.NoError(t, err)
+				assert.GreaterOrEqual(t, snap.TrustScore, TrustScoreT3Min)
+				assert.Equal(t, TrustTierT3, snap.EffectiveTrustTier)
+				assert.Contains(t, snap.Signals, TrustSignalRealPaid)
+
+				// Active content risk demotes EffectiveTrustTier to T1 without erasing TrustScore/RealPaid.
+				thresholds := RiskThresholdsFromSetting(operation_setting.GetContentSafetySetting().Bounded())
+				_, err = RecordRiskEvent(RiskEvent{UserId: customInvited.Id, Unsafe: true, Points: 40, Now: now, Thresholds: thresholds})
+				require.NoError(t, err)
+				snap, err = EvaluateUserTrustSnapshotWithTx(DB, &customInvited, nil)
+				require.NoError(t, err)
+				assert.Equal(t, TrustTierT3, snap.BaseTrustTier)
+				assert.Equal(t, TrustTierT1, snap.EffectiveTrustTier, "active content risk demotes effective tier")
+				assert.Contains(t, snap.Signals, TrustSignalContentRiskActive)
+
+				// Same-subnet cluster (>2 non-LinuxDO accounts in 7d) deducts -20; duplicate benefit_claims deducts -25.
+				for i := range 3 {
+					u := User{Id: 920 + i, Username: fmt.Sprintf("cluster-%d", i), Email: fmt.Sprintf("u%d@gmail.com", i), RegisterIP: fmt.Sprintf("203.0.113.%d", 10+i), Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: fmt.Sprintf("cl-%d", i), CreatedAt: now}
+					require.NoError(t, DB.Create(&u).Error)
+				}
+				var clustered User
+				require.NoError(t, DB.First(&clustered, 922).Error)
+				snap, err = EvaluateUserTrustSnapshotWithTx(DB, &clustered, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 20, snap.TrustScore, "standard email 40 - subnet cluster 20 = 20")
+				assert.True(t, snap.SubnetClusterHit)
+
+				// Duplicate natural identity conflict in benefit_claims deducts -25.
+				dupUser := User{Id: 930, Username: "dup-user", Email: "dup.test@gmail.com", RegisterIP: "198.51.100.99", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "dup930", CreatedAt: now}
+				require.NoError(t, DB.Create(&dupUser).Error)
+				require.NoError(t, DB.Create(&BenefitClaim{BenefitType: BenefitTypeSignup, IdentityKind: BenefitIdentityCanonicalEmail, IdentityHash: BenefitIdentityHash(BenefitIdentityCanonicalEmail, operation_setting.CanonicalizeEmailForRisk(dupUser.Email)), UserID: 9999, CreatedAt: now}).Error)
+				snap, err = EvaluateUserTrustSnapshotWithTx(DB, &dupUser, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 15, snap.TrustScore, "standard email 40 - duplicate identity 25 = 15")
+				assert.True(t, snap.DuplicateIdentityHit)
+
+				// Predecessor AffiliateAccount schema upgrade + 2x idempotent AutoMigrate + gentle promoter auto-suspension.
+				type predecessorAffiliateAccount struct {
+					UserID            int `gorm:"primaryKey;autoIncrement:false"`
+					RateBPS           int
+					BalanceCents      int64 `gorm:"type:bigint"`
+					EarnedCents       int64 `gorm:"type:bigint"`
+					PaidCents         int64 `gorm:"type:bigint"`
+					ReversedCents     int64 `gorm:"type:bigint"`
+					CanClaimInvitee   int   `gorm:"type:int;not null;default:0"`
+					DailyClaimLimit   int   `gorm:"type:int;not null;default:0"`
+					MonthlyClaimLimit int   `gorm:"type:int;not null;default:0"`
+				}
+				affTable := DB.NamingStrategy.TableName("affiliate_accounts")
+				require.NoError(t, DB.Migrator().DropTable(&AffiliateAccount{}))
+				require.NoError(t, DB.Table(affTable).AutoMigrate(&predecessorAffiliateAccount{}))
+				require.NoError(t, DB.Table(affTable).Create(&predecessorAffiliateAccount{UserID: inviter.Id, RateBPS: 500, CanClaimInvitee: 1}).Error)
+				require.NoError(t, DB.AutoMigrate(&AffiliateAccount{}))
+				require.NoError(t, DB.AutoMigrate(&AffiliateAccount{}))
+				assert.True(t, DB.Migrator().HasColumn(&AffiliateAccount{}, "claim_suspended_at"))
+				assert.True(t, DB.Migrator().HasColumn(&AffiliateAccount{}, "claim_suspend_reason"))
+
+				// Record 10 promoter claims with 4 content-blocked/disabled targets (40% >= 30%) -> suspends promoter claim only.
+				for i := range 10 {
+					tid := 940 + i
+					status := common.UserStatusEnabled
+					if i < 2 {
+						status = common.UserStatusDisabled
+					}
+					require.NoError(t, DB.Create(&User{Id: tid, Username: fmt.Sprintf("pt-%d", tid), InviterId: inviter.Id, Role: common.RoleCommonUser, Status: status, AffCode: fmt.Sprintf("pt-%d", tid), CreatedAt: now}).Error)
+					require.NoError(t, DB.Create(&AffiliateInviteeClaim{PromoterID: inviter.Id, TargetUserID: tid, AttributionStatus: ClaimAttributionBound, RewardStatus: ClaimRewardPendingUnlock, CreatedAt: now}).Error)
+					if i == 2 || i == 3 {
+						_, err := RecordRiskEvent(RiskEvent{UserId: tid, Unsafe: true, Points: 40, ZeroTolerance: true, Category: "sexual_minors", Now: now, Thresholds: thresholds})
+						require.NoError(t, err)
+					}
+				}
+				suspended, err := EvaluateAndMaybeSuspendPromoter(inviter.Id)
+				require.NoError(t, err)
+				assert.True(t, suspended)
+				health, err := GetPromoterHealthMetrics(inviter.Id)
+				require.NoError(t, err)
+				assert.EqualValues(t, 2, health.ContentBlockedCount)
+				assert.EqualValues(t, 2, health.BannedUserCount)
+				assert.Greater(t, health.ClaimSuspendedAt, int64(0))
+				// Option 1 (gentle): inviter's personal TrustScore & content risk remain completely untouched.
+				inviterSnap, err := EvaluateUserTrustSnapshotWithTx(DB, &inviter, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 95, inviterSnap.TrustScore)
+				assert.Equal(t, TrustTierT3, inviterSnap.EffectiveTrustTier)
+				// Clearing suspension restores claim privilege.
+				require.NoError(t, ClearPromoterClaimSuspension(inviter.Id, common.RoleRootUser, "reviewed and cleared"))
+				health, err = GetPromoterHealthMetrics(inviter.Id)
+				require.NoError(t, err)
+				assert.Zero(t, health.ClaimSuspendedAt)
 			})
 		})
 	}

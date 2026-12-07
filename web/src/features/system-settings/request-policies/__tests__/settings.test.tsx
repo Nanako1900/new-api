@@ -339,14 +339,18 @@ describe('request policy settings', () => {
       screen.queryByRole('switch', { name: 'Review every account first' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('spinbutton', { name: 'New account period (days)' })
+      screen.queryByRole('spinbutton', {
+        name: 'Minimum trust score for async review',
+      })
     ).not.toBeInTheDocument()
     await selectMode('Enforce')
     expect(
       screen.getByRole('switch', { name: 'Review every account first' })
     ).toBeVisible()
     expect(
-      screen.getByRole('spinbutton', { name: 'New account period (days)' })
+      screen.getByRole('spinbutton', {
+        name: 'Minimum trust score for async review',
+      })
     ).toBeVisible()
     expect(screen.getByText('Groups reviewed first')).toBeVisible()
   })

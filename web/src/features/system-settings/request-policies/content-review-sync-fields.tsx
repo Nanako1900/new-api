@@ -82,10 +82,10 @@ export function ContentReviewSyncFields() {
         )}
       />
       <ReviewNumberField
-        name='sync_new_user_days'
-        label={t('New account period (days)')}
+        name='sync_min_trust_score'
+        label={t('Minimum trust score for async review')}
         description={t(
-          'Accounts younger than this are reviewed before the request goes upstream. Set to 0 to turn it off.'
+          'Accounts with a registration trust score below this value are reviewed synchronously before the request goes upstream. Set to 0 to turn it off.'
         )}
       />
       <FormField

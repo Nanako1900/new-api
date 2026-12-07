@@ -171,6 +171,57 @@ describe('risk profile list', () => {
     expect(within(probationRow).getByText('Probation ends')).toBeVisible()
   })
 
+  it('shows trust tier, trust score, signals, forced sync badge, and filters by trust_tier', async () => {
+    const get = mockProfiles([
+      {
+        ...watched,
+        trust_score: 15,
+        trust_tier: 1,
+        trust_signals: ['custom_domain', 'subnet_cluster'],
+        forced_sync: true,
+        forced_sync_reason: 'low_trust_score',
+      },
+      {
+        ...watched,
+        user_id: 12,
+        username: 'linuxdo_member',
+        level: 'normal',
+        score: 0,
+        trust_score: 90,
+        trust_tier: 3,
+        trust_signals: ['linuxdo_tl3'],
+        forced_sync: false,
+      },
+    ])
+    const router = await renderRiskPage()
+    const user = userEvent.setup()
+
+    const lowTrustRow = await screen.findByRole('row', { name: /alice/ })
+    expect(within(lowTrustRow).getByText('T1 · 15')).toBeVisible()
+    expect(within(lowTrustRow).getByText('Forced sync')).toBeVisible()
+    expect(
+      within(lowTrustRow).getByText('Custom domain · Subnet cluster')
+    ).toBeVisible()
+
+    const highTrustRow = screen.getByRole('row', { name: /linuxdo_member/ })
+    expect(within(highTrustRow).getByText('T3 · 90')).toBeVisible()
+    expect(within(highTrustRow).getByText('LinuxDO TL3')).toBeVisible()
+    expect(
+      within(highTrustRow).queryByText('Forced sync')
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('combobox', { name: 'Trust tier' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'Verification Needed (T1)' })
+    )
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith(LIST_URL, {
+        params: { p: 1, page_size: 20, view: 'enforce', trust_tier: 1 },
+      })
+    )
+    expect(router.state.location.search).toMatchObject({ trust_tier: 1 })
+  })
+
   it('a blocked account shows its stored block reason in words', async () => {
     const blocked = { ...watched, level: 'blocked', blocked: true }
     mockProfiles([

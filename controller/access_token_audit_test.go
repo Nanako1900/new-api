@@ -1473,7 +1473,7 @@ func TestContentRiskProfilesForAuditors(t *testing.T) {
 	assert.Equal(t, 40.0, list.Data.Items[0].Score)
 	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?level=blocked", rootToken).Body.Bytes(), &list))
 	assert.Equal(t, 3, list.Data.Total, "root sees every account")
-	for _, query := range []string{"level=bogus", "view=both", "trusted=yes", "user_id=0", "user_id=x", "username=" + strings.Repeat("u", 65)} {
+	for _, query := range []string{"level=bogus", "view=both", "trusted=yes", "trust_tier=0", "trust_tier=4", "user_id=0", "user_id=x", "username=" + strings.Repeat("u", 65)} {
 		list.MessageKey = ""
 		require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?"+query, pat).Body.Bytes(), &list))
 		assert.False(t, list.Success, query)
@@ -1487,7 +1487,11 @@ func TestContentRiskProfilesForAuditors(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", fmt.Sprintf("%s/%d", path, quiet.Id), pat).Body.Bytes(), &one))
 	require.True(t, one.Success)
-	assert.Equal(t, contentRiskProfileItem{UserId: quiet.Id, Username: "quiet-risk", Level: model.RiskLevelNormal, ShadowLevel: model.RiskLevelNormal}, one.Data, "an account without a profile has a zero one")
+	assert.Equal(t, contentRiskProfileItem{
+		UserId: quiet.Id, Username: "quiet-risk", Level: model.RiskLevelNormal, ShadowLevel: model.RiskLevelNormal,
+		TrustScore: 15, TrustTier: model.TrustTierT1, TrustSignals: []string{model.TrustSignalCustomDomain},
+		ForcedSync: true, ForcedSyncReason: "low_trust_score",
+	}, one.Data, "an account without a risk profile reports its registration trust score and forced-sync reason")
 	for _, target := range []string{fmt.Sprint(root.Id), fmt.Sprint(base + 9)} {
 		require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"/"+target, pat).Body.Bytes(), &one))
 		assert.Equal(t, "User does not exist", one.MessageKey, target)

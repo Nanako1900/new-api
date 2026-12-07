@@ -96,7 +96,7 @@ func setupContentSafetyReview(t *testing.T, reply http.HandlerFunc) *atomic.Int3
 	cfg := operation_setting.GetContentSafetySetting()
 	previous := *cfg
 	cfg.ReviewMode, cfg.ReviewModel, cfg.ReviewGroup, cfg.SyncAll = operation_setting.ContentReviewModeEnforce, "judge-model", "default", true
-	cfg.ReviewTimeoutSeconds, cfg.CacheTTLSeconds, cfg.PassLogPercent, cfg.SyncNewUserDays = 5, 60, 100, 0
+	cfg.ReviewTimeoutSeconds, cfg.CacheTTLSeconds, cfg.PassLogPercent, cfg.SyncMinTrustScore = 5, 60, 100, 0
 	previousWords, previousEnabled, previousOnPrompt := setting.SensitiveWords, setting.CheckSensitiveEnabled, setting.CheckSensitiveOnPromptEnabled
 	setting.SensitiveWords, setting.CheckSensitiveEnabled, setting.CheckSensitiveOnPromptEnabled = []string{"bomb"}, true, true
 	t.Cleanup(func() {
@@ -528,17 +528,23 @@ func TestContentSafetySyncReviewIsForAccountsThatNeedIt(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		configure func(*operation_setting.ContentSafetySetting)
+		user      func(*model.User)
+		setup     func(int)
 		info      func(*relaycommon.RelayInfo)
-		createdAt int64
-		// noCreatedAt clears the account's registration time.
-		noCreatedAt bool
-		wantMode    string
+		wantMode  string
 	}{
 		{name: "an account in a listed group", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncGroups = "vip\nrisky" }, info: func(info *relaycommon.RelayInfo) { info.UserGroup = "risky" }, wantMode: model.ContentSafetyModeSync},
 		{name: "a token choosing a listed group", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncGroups = "risky" }, info: func(info *relaycommon.RelayInfo) { info.UsingGroup = "risky" }, wantMode: model.ContentSafetyModeAsync},
-		{name: "a new account", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncNewUserDays = 3 }, createdAt: -3600, wantMode: model.ContentSafetyModeSync},
-		{name: "an established account", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncNewUserDays = 3 }, createdAt: -4 * 86400, wantMode: model.ContentSafetyModeAsync},
-		{name: "an account without a registration time", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncNewUserDays = 3 }, noCreatedAt: true, wantMode: model.ContentSafetyModeAsync},
+		{name: "a custom-domain account even 30 days old stays sync below trust threshold", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.Email = "x@custom.example"; u.CreatedAt -= 30 * 86400 }, wantMode: model.ContentSafetyModeSync},
+		{name: "an unpaid mainstream email account stays sync below trust threshold", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.Email = "u@gmail.com" }, wantMode: model.ContentSafetyModeSync},
+		{name: "a LinuxDO TL0 account stays sync when TL0 score is below threshold", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.LinuxDOId = "ld-tl0"; u.LinuxDOTrustLevel = 0 }, wantMode: model.ContentSafetyModeSync},
+		{name: "a brand-new LinuxDO TL1 account is immediately async", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.LinuxDOId = "ld-tl1"; u.LinuxDOTrustLevel = 1 }, wantMode: model.ContentSafetyModeAsync},
+		{name: "a custom-domain account becomes async after real paid top-up", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.Email = "paid@custom.example" }, setup: func(userId int) {
+			require.NoError(t, model.DB.AutoMigrate(&model.TopUp{}))
+			require.NoError(t, model.DB.Create(&model.TopUp{UserId: userId, Amount: 5, Money: 5, TradeNo: fmt.Sprintf("cs-paid-%d", userId), PaymentMethod: "alipay", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusSuccess}).Error)
+			model.InvalidateUserRelayRiskStatus(userId)
+		}, wantMode: model.ContentSafetyModeAsync},
+		{name: "a LinuxDO TL3 account with active watch risk is still sync", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.LinuxDOId = "ld-tl3"; u.LinuxDOTrustLevel = 3 }, setup: func(userId int) { scoreTestAccount(userId, 25) }, wantMode: model.ContentSafetyModeSync},
 		{name: "an account whose background reviews were dropped", info: func(info *relaycommon.RelayInfo) { contentsafety.ForceSync(info.UserId) }, wantMode: model.ContentSafetyModeSync},
 		{name: "an account at the watch risk level", info: func(info *relaycommon.RelayInfo) { scoreTestAccount(info.UserId, 25) }, wantMode: model.ContentSafetyModeSync},
 		{name: "a trusted account even with sync_all", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncAll = true }, info: func(info *relaycommon.RelayInfo) {
@@ -556,13 +562,18 @@ func TestContentSafetySyncReviewIsForAccountsThatNeedIt(t *testing.T) {
 			}
 			c, info := newContentSafetyContext(nextContentSafetyUser())
 			require.NoError(t, model.DB.AutoMigrate(&model.User{}))
-			require.NoError(t, model.DB.Create(&model.User{Id: info.UserId, Username: "cs-" + strconv.Itoa(info.UserId), Status: common.UserStatusEnabled, Group: "default", CreatedAt: common.GetTimestamp() + tc.createdAt}).Error)
-			if tc.noCreatedAt {
-				require.NoError(t, model.DB.Exec("UPDATE users SET created_at = NULL WHERE id = ?", info.UserId).Error)
+			u := model.User{Id: info.UserId, Username: "cs-" + strconv.Itoa(info.UserId), Status: common.UserStatusEnabled, Group: "default", CreatedAt: common.GetTimestamp()}
+			if tc.user != nil {
+				tc.user(&u)
+			}
+			require.NoError(t, model.DB.Create(&u).Error)
+			if tc.setup != nil {
+				tc.setup(info.UserId)
 			}
 			if tc.info != nil {
 				tc.info(info)
 			}
+			contentsafety.ForgetRiskState(info.UserId)
 			require.Nil(t, scanRequestContent(c, info, saltedText("a question")))
 			require.NotNil(t, reviewPlan(c))
 			assert.Equal(t, tc.wantMode, reviewPlan(c).mode)

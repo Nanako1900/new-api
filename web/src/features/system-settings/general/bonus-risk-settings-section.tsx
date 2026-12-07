@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import type { TFunction } from 'i18next'
+import { useMemo } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -47,37 +49,95 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { TrustScoreSettingsFields } from './trust-score-settings-fields'
 
-const bonusRiskSchema = z.object({
-  enabled: z.boolean(),
-  signupBonusQuota: z.coerce.number().int().min(0),
-  highTrustBonusQuota: z.coerce.number().int().min(0),
-  postReplyBonusQuota: z.coerce.number().int().min(0),
-  joinGroupBonusQuota: z.coerce.number().int().min(0),
-  linuxdoMinTrustLevel: z.coerce.number().int().min(0).max(4),
-  firstPaidUnlockThresholdCNY: z.coerce.number().min(0).max(1_000_000),
-  pendingUnlockExpireDays: z.coerce.number().int().min(1).max(365),
-  highPressureMode: z.boolean(),
-  subnetSignupBonusLimit7d: z.coerce.number().int().min(0).max(100),
-  blockDisposableEmail: z.boolean(),
-  customDomainDailyRegisterLimit: z.coerce.number().int().min(0).max(1000),
-  trustedEmailDomainsText: z.string(),
-  disposableEmailDomainsText: z.string(),
-  inviterBindGraceDays: z.coerce.number().int().min(1).max(90),
-  allowBindAfterPaid: z.boolean(),
-  selfBindTriggersPostReply: z.boolean(),
-  defaultPromoterDailyLimit: z.coerce.number().int().min(0).max(1000),
-  defaultPromoterMonthlyLimit: z.coerce.number().int().min(0).max(10000),
-  blockSameSubnetPromoterClaim: z.boolean(),
-  checkinRequireT3: z.boolean(),
-  zeroPaidGuardEnabled: z.boolean(),
-  zeroPaidGuardApplyToT3: z.boolean(),
-  zeroPaidMaxRPM: z.coerce.number().int().min(0).max(1000),
-  zeroPaidMaxConcurrency: z.coerce.number().int().min(0).max(100),
-  zeroPaidBlockedModelsText: z.string(),
-})
+function createBonusRiskSchema(t: TFunction) {
+  return z
+    .object({
+      enabled: z.boolean(),
+      signupBonusQuota: z.coerce.number().int().min(0),
+      highTrustBonusQuota: z.coerce.number().int().min(0),
+      postReplyBonusQuota: z.coerce.number().int().min(0),
+      joinGroupBonusQuota: z.coerce.number().int().min(0),
+      linuxdoMinTrustLevel: z.coerce.number().int().min(0).max(4),
+      firstPaidUnlockThresholdCNY: z.coerce.number().min(0).max(1_000_000),
+      pendingUnlockExpireDays: z.coerce.number().int().min(1).max(365),
+      highPressureMode: z.boolean(),
+      subnetSignupBonusLimit7d: z.coerce.number().int().min(0).max(100),
+      blockDisposableEmail: z.boolean(),
+      customDomainDailyRegisterLimit: z.coerce.number().int().min(0).max(1000),
+      trustedEmailDomainsText: z.string(),
+      disposableEmailDomainsText: z.string(),
+      inviterBindGraceDays: z.coerce.number().int().min(1).max(90),
+      allowBindAfterPaid: z.boolean(),
+      selfBindTriggersPostReply: z.boolean(),
+      defaultPromoterDailyLimit: z.coerce.number().int().min(0).max(1000),
+      defaultPromoterMonthlyLimit: z.coerce.number().int().min(0).max(10000),
+      blockSameSubnetPromoterClaim: z.boolean(),
+      checkinRequireT3: z.boolean(),
+      zeroPaidGuardEnabled: z.boolean(),
+      zeroPaidGuardApplyToT3: z.boolean(),
+      zeroPaidMaxRPM: z.coerce.number().int().min(0).max(1000),
+      zeroPaidMaxConcurrency: z.coerce.number().int().min(0).max(100),
+      zeroPaidBlockedModelsText: z.string(),
+      trustScoreLinuxDOTL0: z.coerce.number().int().min(0).max(100),
+      trustScoreLinuxDOTL1: z.coerce.number().int().min(0).max(100),
+      trustScoreLinuxDOTL2: z.coerce.number().int().min(0).max(100),
+      trustScoreLinuxDOTL3: z.coerce.number().int().min(0).max(100),
+      trustScoreLinuxDOTL4: z.coerce.number().int().min(0).max(100),
+      trustScoreStandardIdentity: z.coerce.number().int().min(0).max(100),
+      trustScoreCustomDomain: z.coerce.number().int().min(0).max(100),
+      trustScoreRealPaidBonus: z.coerce.number().int().min(0).max(100),
+      trustScoreDuplicateIdentityPenalty: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(100),
+      trustScoreSubnetClusterPenalty: z.coerce.number().int().min(0).max(100),
+      trustScoreSubnetClusterThreshold: z.coerce.number().int().min(0).max(100),
+      promoterAutoSuspendMinClaims: z.coerce.number().int().min(1).max(1000),
+      promoterAutoSuspendBadRatePercent: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(100),
+    })
+    .superRefine((values, context) => {
+      const levels = [
+        ['trustScoreLinuxDOTL0', values.trustScoreLinuxDOTL0],
+        ['trustScoreLinuxDOTL1', values.trustScoreLinuxDOTL1],
+        ['trustScoreLinuxDOTL2', values.trustScoreLinuxDOTL2],
+        ['trustScoreLinuxDOTL3', values.trustScoreLinuxDOTL3],
+        ['trustScoreLinuxDOTL4', values.trustScoreLinuxDOTL4],
+      ] as const
+      for (let i = 1; i < levels.length; i++) {
+        const [, prevScore] = levels[i - 1]
+        const [fieldName, currentScore] = levels[i]
+        if (currentScore < prevScore) {
+          context.addIssue({
+            code: 'custom',
+            path: [fieldName],
+            message: t(
+              'Higher LinuxDO trust levels must have a score greater than or equal to lower levels'
+            ),
+          })
+        }
+      }
+      if (values.trustScoreCustomDomain > values.trustScoreStandardIdentity) {
+        context.addIssue({
+          code: 'custom',
+          path: ['trustScoreCustomDomain'],
+          message: t(
+            'Custom domain score cannot exceed the standard identity score'
+          ),
+        })
+      }
+    })
+}
 
-type BonusRiskFormValues = z.infer<typeof bonusRiskSchema>
+export type BonusRiskFormValues = z.infer<
+  ReturnType<typeof createBonusRiskSchema>
+>
 
 export type BonusRiskSettingsDefaults = {
   enabled: boolean
@@ -106,6 +166,19 @@ export type BonusRiskSettingsDefaults = {
   zeroPaidMaxRPM: number
   zeroPaidMaxConcurrency: number
   zeroPaidBlockedModels: string[]
+  trustScoreLinuxDOTL0?: number
+  trustScoreLinuxDOTL1?: number
+  trustScoreLinuxDOTL2?: number
+  trustScoreLinuxDOTL3?: number
+  trustScoreLinuxDOTL4?: number
+  trustScoreStandardIdentity?: number
+  trustScoreCustomDomain?: number
+  trustScoreRealPaidBonus?: number
+  trustScoreDuplicateIdentityPenalty?: number
+  trustScoreSubnetClusterPenalty?: number
+  trustScoreSubnetClusterThreshold?: number
+  promoterAutoSuspendMinClaims?: number
+  promoterAutoSuspendBadRatePercent?: number
 }
 
 function parseModelListText(text: string): string[] {
@@ -185,12 +258,31 @@ export function BonusRiskSettingsSection(props: {
     zeroPaidBlockedModelsText: formatDomainListText(
       props.defaultValues.zeroPaidBlockedModels
     ),
+    trustScoreLinuxDOTL0: props.defaultValues.trustScoreLinuxDOTL0 ?? 55,
+    trustScoreLinuxDOTL1: props.defaultValues.trustScoreLinuxDOTL1 ?? 70,
+    trustScoreLinuxDOTL2: props.defaultValues.trustScoreLinuxDOTL2 ?? 80,
+    trustScoreLinuxDOTL3: props.defaultValues.trustScoreLinuxDOTL3 ?? 90,
+    trustScoreLinuxDOTL4: props.defaultValues.trustScoreLinuxDOTL4 ?? 95,
+    trustScoreStandardIdentity:
+      props.defaultValues.trustScoreStandardIdentity ?? 40,
+    trustScoreCustomDomain: props.defaultValues.trustScoreCustomDomain ?? 15,
+    trustScoreRealPaidBonus: props.defaultValues.trustScoreRealPaidBonus ?? 40,
+    trustScoreDuplicateIdentityPenalty:
+      props.defaultValues.trustScoreDuplicateIdentityPenalty ?? 25,
+    trustScoreSubnetClusterPenalty:
+      props.defaultValues.trustScoreSubnetClusterPenalty ?? 20,
+    trustScoreSubnetClusterThreshold:
+      props.defaultValues.trustScoreSubnetClusterThreshold ?? 2,
+    promoterAutoSuspendMinClaims:
+      props.defaultValues.promoterAutoSuspendMinClaims ?? 10,
+    promoterAutoSuspendBadRatePercent:
+      props.defaultValues.promoterAutoSuspendBadRatePercent ?? 30,
   }
 
+  const schema = useMemo(() => createBonusRiskSchema(t), [t])
+
   const form = useForm<BonusRiskFormValues>({
-    resolver: zodResolver(
-      bonusRiskSchema
-    ) as unknown as Resolver<BonusRiskFormValues>,
+    resolver: zodResolver(schema) as unknown as Resolver<BonusRiskFormValues>,
     defaultValues: initialFormValues,
   })
 
@@ -367,6 +459,72 @@ export function BonusRiskSettingsSection(props: {
       })
     }
 
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_linuxdo_tl0',
+      values.trustScoreLinuxDOTL0,
+      initialFormValues.trustScoreLinuxDOTL0
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_linuxdo_tl1',
+      values.trustScoreLinuxDOTL1,
+      initialFormValues.trustScoreLinuxDOTL1
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_linuxdo_tl2',
+      values.trustScoreLinuxDOTL2,
+      initialFormValues.trustScoreLinuxDOTL2
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_linuxdo_tl3',
+      values.trustScoreLinuxDOTL3,
+      initialFormValues.trustScoreLinuxDOTL3
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_linuxdo_tl4',
+      values.trustScoreLinuxDOTL4,
+      initialFormValues.trustScoreLinuxDOTL4
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_standard_identity',
+      values.trustScoreStandardIdentity,
+      initialFormValues.trustScoreStandardIdentity
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_custom_domain',
+      values.trustScoreCustomDomain,
+      initialFormValues.trustScoreCustomDomain
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_real_paid_bonus',
+      values.trustScoreRealPaidBonus,
+      initialFormValues.trustScoreRealPaidBonus
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_duplicate_identity_penalty',
+      values.trustScoreDuplicateIdentityPenalty,
+      initialFormValues.trustScoreDuplicateIdentityPenalty
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_subnet_cluster_penalty',
+      values.trustScoreSubnetClusterPenalty,
+      initialFormValues.trustScoreSubnetClusterPenalty
+    )
+    pushIfChanged(
+      'bonus_risk_setting.trust_score_subnet_cluster_threshold',
+      values.trustScoreSubnetClusterThreshold,
+      initialFormValues.trustScoreSubnetClusterThreshold
+    )
+    pushIfChanged(
+      'bonus_risk_setting.promoter_auto_suspend_min_claims',
+      values.promoterAutoSuspendMinClaims,
+      initialFormValues.promoterAutoSuspendMinClaims
+    )
+    pushIfChanged(
+      'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent',
+      values.promoterAutoSuspendBadRatePercent,
+      initialFormValues.promoterAutoSuspendBadRatePercent
+    )
+
     if (updates.length === 0) {
       toast.info(t('No changes to save'))
       return
@@ -403,9 +561,7 @@ export function BonusRiskSettingsSection(props: {
             render={({ field }) => (
               <SettingsSwitchItem>
                 <SettingsSwitchContent>
-                  <FormLabel>
-                    {t('Enable risk-gated bonus engine')}
-                  </FormLabel>
+                  <FormLabel>{t('Enable risk-gated bonus engine')}</FormLabel>
                   <FormDescription>
                     {t(
                       'Replace unconditional new-user quota with tiered sign-up bonuses, lifetime identity deduplication, LinuxDO high-trust rewards, and pending-unlock rules.'
@@ -455,7 +611,9 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Block disposable email domains')}</FormLabel>
+                      <FormLabel>
+                        {t('Block disposable email domains')}
+                      </FormLabel>
                       <FormDescription>
                         {t(
                           'Reject known throwaway email providers before sending registration verification codes.'
@@ -483,9 +641,12 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Sign-up bonus awarded per natural identity ({{formattedQuota}})', {
-                        formattedQuota: formatQuotaPreview(field.value),
-                      })}
+                      {t(
+                        'Sign-up bonus awarded per natural identity ({{formattedQuota}})',
+                        {
+                          formattedQuota: formatQuotaPreview(field.value),
+                        }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -502,9 +663,12 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Extra bonus for active, non-silenced LinuxDO accounts ({{formattedQuota}})', {
-                        formattedQuota: formatQuotaPreview(field.value),
-                      })}
+                      {t(
+                        'Extra bonus for active, non-silenced LinuxDO accounts ({{formattedQuota}})',
+                        {
+                          formattedQuota: formatQuotaPreview(field.value),
+                        }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -521,9 +685,12 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Lifetime one-time reward for official or promoter post replies ({{formattedQuota}})', {
-                        formattedQuota: formatQuotaPreview(field.value),
-                      })}
+                      {t(
+                        'Lifetime one-time reward for official or promoter post replies ({{formattedQuota}})',
+                        {
+                          formattedQuota: formatQuotaPreview(field.value),
+                        }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -540,9 +707,12 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Lifetime one-time reward for joining the community group ({{formattedQuota}})', {
-                        formattedQuota: formatQuotaPreview(field.value),
-                      })}
+                      {t(
+                        'Lifetime one-time reward for joining the community group ({{formattedQuota}})',
+                        {
+                          formattedQuota: formatQuotaPreview(field.value),
+                        }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -554,12 +724,16 @@ export function BonusRiskSettingsSection(props: {
                 name='linuxdoMinTrustLevel'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Minimum LinuxDO Trust Level for High-Trust Bonus')}</FormLabel>
+                    <FormLabel>
+                      {t('Minimum LinuxDO Trust Level for High-Trust Bonus')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={4} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('LinuxDO accounts at or above this trust level qualify as High Trust (T3). Default is 1; raise to 2 during abuse waves.')}
+                      {t(
+                        'LinuxDO accounts at or above this trust level qualify as High Trust (T3). Default is 1; raise to 2 during abuse waves.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -576,7 +750,9 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} step='any' {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Cumulative external paid orders (excluding balance payments) needed to unlock pending bonuses.')}
+                      {t(
+                        'Cumulative external paid orders (excluding balance payments) needed to unlock pending bonuses.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -593,7 +769,9 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={1} max={365} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Number of days before an unclaimed pending bonus expires.')}
+                      {t(
+                        'Number of days before an unclaimed pending bonus expires.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -605,12 +783,16 @@ export function BonusRiskSettingsSection(props: {
                 name='subnetSignupBonusLimit7d'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('7-Day Subnet Instant Sign-up Bonus Cap')}</FormLabel>
+                    <FormLabel>
+                      {t('7-Day Subnet Instant Sign-up Bonus Cap')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={100} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum standard-tier (T2) accounts per IPv4 /32 or IPv6 /64 that receive instant sign-up bonus within 7 days. Extra accounts become pending unlock.')}
+                      {t(
+                        'Maximum standard-tier (T2) accounts per IPv4 /32 or IPv6 /64 that receive instant sign-up bonus within 7 days. Extra accounts become pending unlock.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -622,12 +804,16 @@ export function BonusRiskSettingsSection(props: {
                 name='customDomainDailyRegisterLimit'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Custom Email Domain Daily Registration Cap')}</FormLabel>
+                    <FormLabel>
+                      {t('Custom Email Domain Daily Registration Cap')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={1000} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum registrations per 24 hours for each non-trusted email domain. Set to 0 for unlimited.')}
+                      {t(
+                        'Maximum registrations per 24 hours for each non-trusted email domain. Set to 0 for unlimited.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -639,7 +825,9 @@ export function BonusRiskSettingsSection(props: {
                 name='trustedEmailDomainsText'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Trusted Mainstream Email Domains')}</FormLabel>
+                    <FormLabel>
+                      {t('Trusted Mainstream Email Domains')}
+                    </FormLabel>
                     <FormControl>
                       <Textarea
                         rows={4}
@@ -648,7 +836,9 @@ export function BonusRiskSettingsSection(props: {
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('One domain per line (or comma-separated). Accounts on these domains start at Standard Tier (T2); unlisted domains start at T1.')}
+                      {t(
+                        'One domain per line (or comma-separated). Accounts on these domains start at Standard Tier (T2); unlisted domains start at T1.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -660,7 +850,9 @@ export function BonusRiskSettingsSection(props: {
                 name='disposableEmailDomainsText'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Additional Blocked Disposable Email Domains')}</FormLabel>
+                    <FormLabel>
+                      {t('Additional Blocked Disposable Email Domains')}
+                    </FormLabel>
                     <FormControl>
                       <Textarea
                         rows={3}
@@ -669,7 +861,9 @@ export function BonusRiskSettingsSection(props: {
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Optional custom disposable domains appended to the built-in blocklist (one domain per line).')}
+                      {t(
+                        'Optional custom disposable domains appended to the built-in blocklist (one domain per line).'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -681,12 +875,16 @@ export function BonusRiskSettingsSection(props: {
                 name='inviterBindGraceDays'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Inviter Binding Grace Period (Days)')}</FormLabel>
+                    <FormLabel>
+                      {t('Inviter Binding Grace Period (Days)')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={1} max={90} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Days after registration during which an unbound user can backfill an inviter or be declared by an authorized promoter.')}
+                      {t(
+                        'Days after registration during which an unbound user can backfill an inviter or be declared by an authorized promoter.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -698,12 +896,16 @@ export function BonusRiskSettingsSection(props: {
                 name='defaultPromoterDailyLimit'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Default Promoter Daily Declaration Cap')}</FormLabel>
+                    <FormLabel>
+                      {t('Default Promoter Daily Declaration Cap')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={1000} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum user ID declarations per 24 hours for promoters without a custom override.')}
+                      {t(
+                        'Maximum user ID declarations per 24 hours for promoters without a custom override.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -715,12 +917,16 @@ export function BonusRiskSettingsSection(props: {
                 name='defaultPromoterMonthlyLimit'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Default Promoter Monthly Declaration Cap')}</FormLabel>
+                    <FormLabel>
+                      {t('Default Promoter Monthly Declaration Cap')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={10000} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum user ID declarations per 30 days for promoters without a custom override.')}
+                      {t(
+                        'Maximum user ID declarations per 30 days for promoters without a custom override.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -733,9 +939,13 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Allow inviter backfill after paid orders')}</FormLabel>
+                      <FormLabel>
+                        {t('Allow inviter backfill after paid orders')}
+                      </FormLabel>
                       <FormDescription>
-                        {t('When disabled (recommended), users who have already completed external paid orders cannot be retroactively bound to an inviter.')}
+                        {t(
+                          'When disabled (recommended), users who have already completed external paid orders cannot be retroactively bound to an inviter.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -755,9 +965,15 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Self-binding invite code triggers Post Reply Bonus')}</FormLabel>
+                      <FormLabel>
+                        {t(
+                          'Self-binding invite code triggers Post Reply Bonus'
+                        )}
+                      </FormLabel>
                       <FormDescription>
-                        {t('When disabled (recommended), entering an invite code only binds referral attribution; users still receive the Post Reply Bonus via thread reply declaration or admin batch grant.')}
+                        {t(
+                          'When disabled (recommended), entering an invite code only binds referral attribution; users still receive the Post Reply Bonus via thread reply declaration or admin batch grant.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -777,9 +993,13 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Block same-subnet promoter self-declarations')}</FormLabel>
+                      <FormLabel>
+                        {t('Block same-subnet promoter self-declarations')}
+                      </FormLabel>
                       <FormDescription>
-                        {t('Reject promoter declarations when the promoter and target account registered from the same IPv4 /24 or IPv6 /64 subnet.')}
+                        {t(
+                          'Reject promoter declarations when the promoter and target account registered from the same IPv4 /24 or IPv6 /64 subnet.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -799,9 +1019,13 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Require High Trust (T3) for daily check-in')}</FormLabel>
+                      <FormLabel>
+                        {t('Require High Trust (T3) for daily check-in')}
+                      </FormLabel>
                       <FormDescription>
-                        {t('Only accounts with qualifying LinuxDO trust level or completed real paid threshold can perform daily check-ins.')}
+                        {t(
+                          'Only accounts with qualifying LinuxDO trust level or completed real paid threshold can perform daily check-ins.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -821,9 +1045,13 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Enable zero-paid anti-pooling relay guard')}</FormLabel>
+                      <FormLabel>
+                        {t('Enable zero-paid anti-pooling relay guard')}
+                      </FormLabel>
                       <FormDescription>
-                        {t('Apply gentle RPM, concurrency, and optional high-cost model restrictions to unpaid trial accounts on /v1/* API requests.')}
+                        {t(
+                          'Apply gentle RPM, concurrency, and optional high-cost model restrictions to unpaid trial accounts on /v1/* API requests.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -843,9 +1071,13 @@ export function BonusRiskSettingsSection(props: {
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Apply zero-paid relay guard to unpaid T3 accounts')}</FormLabel>
+                      <FormLabel>
+                        {t('Apply zero-paid relay guard to unpaid T3 accounts')}
+                      </FormLabel>
                       <FormDescription>
-                        {t('When disabled (default), high-trust LinuxDO accounts are exempt from zero-paid trial rate limits.')}
+                        {t(
+                          'When disabled (default), high-trust LinuxDO accounts are exempt from zero-paid trial rate limits.'
+                        )}
                       </FormDescription>
                     </SettingsSwitchContent>
                     <FormControl>
@@ -869,7 +1101,9 @@ export function BonusRiskSettingsSection(props: {
                       <Input type='number' min={0} max={1000} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum API requests per minute for restricted unpaid trial accounts (0 for unlimited).')}
+                      {t(
+                        'Maximum API requests per minute for restricted unpaid trial accounts (0 for unlimited).'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -881,12 +1115,16 @@ export function BonusRiskSettingsSection(props: {
                 name='zeroPaidMaxConcurrency'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Zero-Paid Trial Max Concurrency')}</FormLabel>
+                    <FormLabel>
+                      {t('Zero-Paid Trial Max Concurrency')}
+                    </FormLabel>
                     <FormControl>
                       <Input type='number' min={0} max={100} {...field} />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum concurrent in-flight API requests for restricted unpaid trial accounts (0 for unlimited).')}
+                      {t(
+                        'Maximum concurrent in-flight API requests for restricted unpaid trial accounts (0 for unlimited).'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -898,7 +1136,9 @@ export function BonusRiskSettingsSection(props: {
                 name='zeroPaidBlockedModelsText'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Blocked High-Cost Models for Unpaid Trials')}</FormLabel>
+                    <FormLabel>
+                      {t('Blocked High-Cost Models for Unpaid Trials')}
+                    </FormLabel>
                     <FormControl>
                       <Textarea
                         rows={3}
@@ -907,7 +1147,9 @@ export function BonusRiskSettingsSection(props: {
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('One model name or prefix wildcard (e.g. claude-opus-*) per line. Unpaid restricted accounts receive 403 for matching models.')}
+                      {t(
+                        'One model name or prefix wildcard (e.g. claude-opus-*) per line. Unpaid restricted accounts receive 403 for matching models.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -915,6 +1157,8 @@ export function BonusRiskSettingsSection(props: {
               />
             </SettingsFormGrid>
           )}
+
+          <TrustScoreSettingsFields disabled={isBusy} />
         </SettingsForm>
       </Form>
     </SettingsSection>

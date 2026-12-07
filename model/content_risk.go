@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -81,6 +82,23 @@ type RiskThresholds struct {
 	RepeatResetSeconds int64
 	Restrict           float64
 	Block              float64
+}
+
+// RiskThresholdsFromSetting converts bounded ContentSafetySetting risk knobs
+// into the RiskThresholds units profiles use.
+func RiskThresholdsFromSetting(cfg operation_setting.ContentSafetySetting) RiskThresholds {
+	return RiskThresholds{
+		HalfLifeSeconds:    float64(cfg.RiskHalfLifeHours) * 3600,
+		MaxHalfLifeSeconds: float64(cfg.RiskMaxHalfLifeHours) * 3600,
+		Watch:              float64(cfg.RiskWatchThreshold),
+		WatchExit:          float64(cfg.RiskWatchExitThreshold),
+		WatchLockSeconds:   int64(cfg.RiskWatchLockHours) * 3600,
+		ProbationSeconds:   int64(cfg.RiskProbationHours) * 3600,
+		RepeatMultiplier:   float64(cfg.RiskRepeatMultiplierPercent) / 100,
+		RepeatResetSeconds: int64(cfg.RiskRepeatResetDays) * 86400,
+		Restrict:           float64(cfg.RiskRestrictThreshold),
+		Block:              float64(cfg.RiskBlockThreshold),
+	}
 }
 
 // HasWatchHysteresis reports whether watch exits at a lower score than it enters.
@@ -520,13 +538,15 @@ func GetUserRiskProfile(userId int) (UserRiskProfile, error) {
 }
 
 // UserRiskProfileFilter selects risk profiles. Level is one of the risk
-// levels or empty; Shadow filters and orders by the shadow score.
+// levels or empty; TrustTier (1..3) filters by effective trust tier; Shadow
+// filters and orders by the shadow score.
 type UserRiskProfileFilter struct {
-	Level    string
-	Trusted  *bool
-	UserId   int
-	Username string
-	Shadow   bool
+	Level     string
+	Trusted   *bool
+	UserId    int
+	Username  string
+	Shadow    bool
+	TrustTier int
 }
 
 // UserRiskProfileRow is a risk profile with the account's name.
@@ -587,6 +607,22 @@ func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThreshold
 		score   float64
 	}
 	matched := make([]scoredProfile, 0, len(candidates))
+	var tierUsers map[int]User
+	if filter.TrustTier >= TrustTierT1 && filter.TrustTier <= TrustTierT3 && len(candidates) > 0 {
+		candIDs := make([]int, len(candidates))
+		for i, profile := range candidates {
+			candIDs[i] = profile.UserId
+		}
+		var users []User
+		if err := DB.Select("id", "username", "group", "role", "status", "email", "register_ip", "created_at", "linux_do_id", "linux_do_trust_level", "github_id", "discord_id", "oidc_id", "wechat_id").
+			Where("id IN ?", candIDs).Find(&users).Error; err != nil {
+			return nil, 0, err
+		}
+		tierUsers = make(map[int]User, len(users))
+		for _, u := range users {
+			tierUsers[u.Id] = u
+		}
+	}
 	for _, profile := range candidates {
 		level, score := profile.Level(now, thresholds), profile.ScoreNow(now, thresholds)
 		if filter.Shadow {
@@ -594,6 +630,19 @@ func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThreshold
 		}
 		if filter.Level != "" && level != filter.Level {
 			continue
+		}
+		if filter.TrustTier >= TrustTierT1 && filter.TrustTier <= TrustTierT3 {
+			u, ok := tierUsers[profile.UserId]
+			if !ok {
+				continue
+			}
+			snap, err := EvaluateUserTrustSnapshotWithTx(DB, &u, nil)
+			if err != nil {
+				return nil, 0, err
+			}
+			if snap.EffectiveTrustTier != filter.TrustTier {
+				continue
+			}
 		}
 		matched = append(matched, scoredProfile{
 			profile: profile,

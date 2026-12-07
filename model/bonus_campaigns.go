@@ -52,6 +52,7 @@ var (
 	ErrInviterBindAfterPaidDisabled  = common.NewMessage("Cannot bind an inviter after completing paid orders")
 	ErrInviterBindSelfNotAllowed     = ErrAffiliateSelfInvite
 	ErrPromoterClaimNotAuthorized    = common.NewMessage("You are not authorized to declare invitee user IDs")
+	ErrPromoterClaimSuspended        = common.NewMessage("Your invitee declaration privilege is temporarily suspended pending administrator review")
 	ErrPromoterClaimDailyLimit       = common.NewMessage("Daily invitee declaration limit reached")
 	ErrPromoterClaimMonthlyLimit     = common.NewMessage("Monthly invitee declaration limit reached")
 	ErrPromoterClaimConflictInviter  = common.NewMessage("This user is already bound to another inviter")
@@ -86,15 +87,21 @@ func (AffiliateInviteeClaim) TableName() string {
 }
 
 // PromoterHealthMetrics gives administrators visibility into promoter quality
-// (conversion, T3 trust ratio, banned invitee ratio) for abuse mitigation.
+// (conversion, T3 trust ratio, banned invitee ratio, content risk, duplicate
+// identity hits, and suspension status) for gentle abuse mitigation.
 type PromoterHealthMetrics struct {
-	TotalClaims         int64 `json:"total_claims"`
-	BoundUsers          int64 `json:"bound_users"`
-	PendingUnlockGrants int64 `json:"pending_unlock_grants"`
-	GrantedRewards      int64 `json:"granted_rewards"`
-	T3UserCount         int64 `json:"t3_user_count"`
-	PaidUserCount       int64 `json:"paid_user_count"`
-	BannedUserCount     int64 `json:"banned_user_count"`
+	TotalClaims            int64  `json:"total_claims"`
+	BoundUsers             int64  `json:"bound_users"`
+	PendingUnlockGrants    int64  `json:"pending_unlock_grants"`
+	GrantedRewards         int64  `json:"granted_rewards"`
+	T3UserCount            int64  `json:"t3_user_count"`
+	PaidUserCount          int64  `json:"paid_user_count"`
+	BannedUserCount        int64  `json:"banned_user_count"`
+	ContentWatchedCount    int64  `json:"content_watched_count"`
+	ContentBlockedCount    int64  `json:"content_blocked_count"`
+	DuplicateIdentityCount int64  `json:"duplicate_identity_count"`
+	ClaimSuspendedAt       int64  `json:"claim_suspended_at,omitempty"`
+	ClaimSuspendReason     string `json:"claim_suspend_reason,omitempty"`
 }
 
 type PromoterClaimResult struct {
@@ -487,6 +494,7 @@ func ClaimAffiliateInvitee(promoterID, targetUserID int, note, clientIP string) 
 	if promoterID == targetUserID {
 		return nil, ErrPromoterClaimSelfDealing
 	}
+	_, _ = EvaluateAndMaybeSuspendPromoter(promoterID)
 
 	cfg := operation_setting.GetBonusRiskSetting()
 	graceDays := max(cfg.InviterBindGraceDays, 1)
@@ -513,6 +521,9 @@ func ClaimAffiliateInvitee(promoterID, targetUserID int, note, clientIP string) 
 		}
 		if account.CanClaimInvitee != 1 {
 			return ErrPromoterClaimNotAuthorized
+		}
+		if account.ClaimSuspendedAt > 0 {
+			return ErrPromoterClaimSuspended
 		}
 
 		dailyLimit, monthlyLimit := effectivePromoterLimits(*account, cfg)
@@ -808,12 +819,112 @@ func RevokePromoterPendingClaims(promoterID, days, operatorRole int) (int64, err
 	return revoked, err
 }
 
+// ClearPromoterClaimSuspension lifts a gentle auto-suspension on a promoter's
+// invitee declaration privilege after administrator review.
+func ClearPromoterClaimSuspension(userID, operatorRole int, note string) error {
+	if userID <= 0 || strings.TrimSpace(note) == "" || len(note) > 500 {
+		return ErrAffiliateSettings
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
+			return err
+		}
+		if operatorRole < common.RoleAdminUser || (operatorRole != common.RoleRootUser && operatorRole <= user.Role) {
+			return ErrUserQuotaPermission
+		}
+		account, err := lockAffiliateAccount(tx, userID)
+		if err != nil {
+			return err
+		}
+		return tx.Model(account).Updates(map[string]any{
+			"claim_suspended_at":   0,
+			"claim_suspend_reason": "",
+		}).Error
+	})
+}
+
+// EvaluateAndMaybeSuspendPromoter enforces gentle promoter governance (Option 1):
+// when an authorized promoter's claimed accounts exceed the configured bad
+// ratio (disabled or content-blocked), only their invitee declaration privilege
+// is suspended; their personal TrustScore, content risk, and API access remain
+// completely untouched.
+func EvaluateAndMaybeSuspendPromoter(promoterID int) (bool, error) {
+	cfg := operation_setting.GetBonusRiskSetting()
+	if promoterID <= 0 || cfg.PromoterAutoSuspendBadRatePercent <= 0 || DB == nil {
+		return false, nil
+	}
+	if !DB.Migrator().HasTable(&AffiliateAccount{}) || !DB.Migrator().HasTable(&AffiliateInviteeClaim{}) {
+		return false, nil
+	}
+	var account AffiliateAccount
+	if err := DB.Where("user_id = ?", promoterID).Find(&account).Error; err != nil {
+		return false, err
+	}
+	if account.CanClaimInvitee != 1 || account.ClaimSuspendedAt > 0 {
+		return false, nil
+	}
+	var claims []AffiliateInviteeClaim
+	if err := DB.Where("promoter_id = ? AND attribution_status <> ?", promoterID, ClaimAttributionRejected).Find(&claims).Error; err != nil {
+		return false, err
+	}
+	targetSet := make(map[int]struct{}, len(claims))
+	for _, c := range claims {
+		targetSet[c.TargetUserID] = struct{}{}
+	}
+	minClaims := max(cfg.PromoterAutoSuspendMinClaims, 1)
+	if len(targetSet) < minClaims {
+		return false, nil
+	}
+	targetIDs := make([]int, 0, len(targetSet))
+	for id := range targetSet {
+		targetIDs = append(targetIDs, id)
+	}
+	badSet := make(map[int]struct{})
+	var users []User
+	if err := DB.Unscoped().Select("id", "status").Where("id IN ?", targetIDs).Find(&users).Error; err != nil {
+		return false, err
+	}
+	for _, u := range users {
+		if u.Status == common.UserStatusDisabled {
+			badSet[u.Id] = struct{}{}
+		}
+	}
+	if DB.Migrator().HasTable(&UserRiskProfile{}) {
+		var blockedIDs []int
+		if err := DB.Model(&UserRiskProfile{}).Where("user_id IN ? AND blocked = ?", targetIDs, true).Pluck("user_id", &blockedIDs).Error; err != nil {
+			return false, err
+		}
+		for _, id := range blockedIDs {
+			badSet[id] = struct{}{}
+		}
+	}
+	if len(badSet)*100 < len(targetSet)*cfg.PromoterAutoSuspendBadRatePercent {
+		return false, nil
+	}
+	now := common.GetTimestamp()
+	res := DB.Model(&AffiliateAccount{}).
+		Where("user_id = ? AND can_claim_invitee = 1 AND (claim_suspended_at = 0 OR claim_suspended_at IS NULL)", promoterID).
+		Updates(map[string]any{
+			"claim_suspended_at":   now,
+			"claim_suspend_reason": "high_bad_invitee_ratio",
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
 // GetPromoterHealthMetrics summarizes a promoter's claimed users and rewards
 // for admin anomaly monitoring.
 func GetPromoterHealthMetrics(promoterID int) (*PromoterHealthMetrics, error) {
 	metrics := &PromoterHealthMetrics{}
 	if promoterID <= 0 {
 		return metrics, nil
+	}
+	if DB.Migrator().HasTable(&AffiliateAccount{}) {
+		var account AffiliateAccount
+		if err := DB.Where("user_id = ?", promoterID).Find(&account).Error; err == nil {
+			metrics.ClaimSuspendedAt = account.ClaimSuspendedAt
+			metrics.ClaimSuspendReason = account.ClaimSuspendReason
+		}
 	}
 	var claims []AffiliateInviteeClaim
 	if err := DB.Where("promoter_id = ? AND attribution_status <> ?", promoterID, ClaimAttributionRejected).Find(&claims).Error; err != nil {
@@ -845,6 +956,27 @@ func GetPromoterHealthMetrics(promoterID int) (*PromoterHealthMetrics, error) {
 					metrics.PendingUnlockGrants++
 				case BonusGrantStatusGranted:
 					metrics.GrantedRewards++
+				}
+			}
+		}
+		var dupUserIDs []int
+		if err := DB.Model(&UserBonusGrant{}).
+			Distinct("user_id").
+			Where("user_id IN ? AND status = ?", targetIDs, BonusGrantStatusSkippedClaimed).
+			Pluck("user_id", &dupUserIDs).Error; err == nil {
+			metrics.DuplicateIdentityCount = int64(len(dupUserIDs))
+		}
+	}
+
+	if DB.Migrator().HasTable(&UserRiskProfile{}) {
+		var riskProfiles []UserRiskProfile
+		if err := DB.Where("user_id IN ?", targetIDs).Find(&riskProfiles).Error; err == nil {
+			for _, rp := range riskProfiles {
+				if rp.Blocked {
+					metrics.ContentBlockedCount++
+				}
+				if rp.Blocked || rp.WatchActive || rp.UnsafeCount > 0 {
+					metrics.ContentWatchedCount++
 				}
 			}
 		}
@@ -1122,6 +1254,7 @@ func GrantAdminCampaignRewards(operatorID int, benefitType string, userIDs []int
 // === PR 3: Cached User Relay Risk Status for ZeroPaidRelayGuard ===
 
 type UserRelayRiskStatus struct {
+	TrustScore  int
 	TrustTier   int
 	HasRealPaid bool
 	Role        int
@@ -1135,15 +1268,18 @@ type cachedRelayRiskEntry struct {
 var userRelayRiskCache sync.Map // map[int]cachedRelayRiskEntry
 
 // InvalidateUserRelayRiskStatus clears the cached relay risk state for userID
-// immediately after real payments, LinuxDO verification, or user role updates.
+// and notifies cross-package trust/risk caches (such as contentsafety's
+// HybridCache) immediately after real payments, LinuxDO verification, content
+// risk changes, or user role updates.
 func InvalidateUserRelayRiskStatus(userID int) {
 	if userID > 0 {
 		userRelayRiskCache.Delete(userID)
+		notifyTrustCacheInvalidators(userID)
 	}
 }
 
-// GetUserRelayRiskStatus returns the cached Trust Tier & real-paid status of
-// userID for low-overhead /v1/* relay zero-paid guard checks.
+// GetUserRelayRiskStatus returns the cached Trust Score, effective Trust Tier
+// & real-paid status of userID for low-overhead /v1/* relay zero-paid guard checks.
 func GetUserRelayRiskStatus(userID int) (UserRelayRiskStatus, error) {
 	if userID <= 0 {
 		return UserRelayRiskStatus{TrustTier: TrustTierT1}, nil
@@ -1157,17 +1293,18 @@ func GetUserRelayRiskStatus(userID int) (UserRelayRiskStatus, error) {
 	}
 
 	var user User
-	if err := DB.Select("id", "role", "status", "email", "linux_do_id", "linux_do_trust_level", "github_id", "discord_id", "oidc_id", "wechat_id").
+	if err := DB.Select("id", "role", "status", "email", "register_ip", "created_at", "linux_do_id", "linux_do_trust_level", "github_id", "discord_id", "oidc_id", "wechat_id").
 		First(&user, userID).Error; err != nil {
 		return UserRelayRiskStatus{TrustTier: TrustTierT1}, err
 	}
-	tier, paidCNY, err := EvaluateUserTrustTierWithTx(DB, &user, nil)
+	snap, err := EvaluateUserTrustSnapshotWithTx(DB, &user, nil)
 	if err != nil {
 		return UserRelayRiskStatus{TrustTier: TrustTierT1, Role: user.Role}, err
 	}
 	status := UserRelayRiskStatus{
-		TrustTier:   tier,
-		HasRealPaid: paidCNY > 0,
+		TrustScore:  snap.TrustScore,
+		TrustTier:   snap.EffectiveTrustTier,
+		HasRealPaid: snap.HasRealPaid,
 		Role:        user.Role,
 	}
 	userRelayRiskCache.Store(userID, cachedRelayRiskEntry{
