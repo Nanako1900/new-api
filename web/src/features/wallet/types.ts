@@ -368,6 +368,7 @@ export interface UserBonusBucketView {
 export interface UserBonusOverview {
   enabled: boolean
   trust_tier: 1 | 2 | 3
+  trust_score?: number
   has_linuxdo: boolean
   linuxdo_trust_level: number
   linuxdo_min_trust_level: number

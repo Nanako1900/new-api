@@ -38,3 +38,38 @@ export const RISK_LEVEL_PRESENTATION: Record<RiskLevel, RiskLevelPresentation> =
     restrict: { labelKey: 'Restricted', variant: 'danger' },
     blocked: { labelKey: 'Blocked', variant: 'danger' },
   }
+
+export const TRUST_TIERS = [1, 2, 3] as const
+export type TrustTierValue = (typeof TRUST_TIERS)[number]
+
+export const TRUST_TIER_PRESENTATION: Record<
+  TrustTierValue,
+  RiskLevelPresentation
+> = {
+  1: { labelKey: 'T1', variant: 'warning' },
+  2: { labelKey: 'T2', variant: 'info' },
+  3: { labelKey: 'T3', variant: 'success' },
+}
+
+export const TRUST_TIER_FILTER_LABEL_KEYS: Record<TrustTierValue, string> = {
+  1: 'Verification Needed (T1)',
+  2: 'Standard (T2)',
+  3: 'High Trust (T3)',
+}
+
+// Machine signal identifiers returned in `trust_signals` mapped to concise i18n keys.
+export const TRUST_SIGNAL_LABEL_KEYS: Record<string, string> = {
+  linuxdo_tl0: 'LinuxDO TL0',
+  linuxdo_tl1: 'LinuxDO TL1',
+  linuxdo_tl2: 'LinuxDO TL2',
+  linuxdo_tl3: 'LinuxDO TL3',
+  linuxdo_tl4: 'LinuxDO TL4',
+  real_paid: 'Real paid',
+  standard_email: 'Standard email',
+  oauth_identity: 'OAuth',
+  custom_domain: 'Custom domain',
+  disposable_email: 'Disposable email',
+  duplicate_identity: 'Duplicate identity',
+  subnet_cluster: 'Subnet cluster',
+  content_risk_active: 'Active content risk',
+}

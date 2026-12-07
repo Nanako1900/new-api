@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	riskStateNamespace = "new-api:content_safety:risk_state:v2"
+	riskStateNamespace = "new-api:content_safety:risk_state:v3"
 	// riskStateTTL bounds how long a node acts on a state another node
 	// changed; every change deletes the shared entry at once.
 	riskStateTTL = 60 * time.Second
@@ -29,11 +29,12 @@ const (
 	riskNotifyType = "content_risk"
 )
 
+func init() {
+	model.RegisterTrustCacheInvalidator(ForgetRiskState)
+}
+
 // RiskState is what a request needs to know about an account's content risk
-// and age, read through one cache entry: the enforced score, watch hysteresis
-// and lock state, escalation count, the block and trust flags, and when and
-// with which role the account was created. UserCreatedAt is 0 for an account
-// without a registration time, which callers read as an established account.
+// and unified registration trust score, read through one cache entry.
 type RiskState struct {
 	Score                    float64 `json:"score"`
 	ScoreAt                  int64   `json:"score_at"`
@@ -47,6 +48,10 @@ type RiskState struct {
 	LastEventAt              int64   `json:"last_event_at"`
 	UserCreatedAt            int64   `json:"user_created_at"`
 	UserRole                 int     `json:"user_role"`
+	TrustScore               int     `json:"trust_score"`
+	BaseTrustTier            int     `json:"base_trust_tier"`
+	HasRealPaid              bool    `json:"has_real_paid"`
+	LinuxDOTrustLevel        int     `json:"linux_do_trust_level"`
 }
 
 var (
@@ -88,11 +93,22 @@ func LoadRiskState(userId int) (RiskState, error) {
 	if err != nil {
 		return RiskState{}, err
 	}
-	var account struct {
-		CreatedAt int64
-		Role      int
+	users := make([]model.User, 0, 1)
+	if err := model.DB.Model(&model.User{}).
+		Select("id", "role", "status", "email", "register_ip", "COALESCE(created_at, 0) AS created_at", "linux_do_id", "linux_do_trust_level", "github_id", "discord_id", "oidc_id", "wechat_id").
+		Where("id = ?", userId).
+		Limit(1).
+		Find(&users).Error; err != nil {
+		return RiskState{}, err
 	}
-	if err := model.DB.Model(&model.User{}).Where("id = ?", userId).Select("COALESCE(created_at, 0) AS created_at", "role").Scan(&account).Error; err != nil {
+	var userPtr *model.User
+	userCreatedAt, userRole := int64(0), 0
+	if len(users) > 0 {
+		userPtr = &users[0]
+		userCreatedAt, userRole = users[0].CreatedAt, users[0].Role
+	}
+	trustSnap, err := model.EvaluateUserTrustSnapshotWithTx(model.DB, userPtr, nil)
+	if err != nil {
 		return RiskState{}, err
 	}
 	state := RiskState{
@@ -106,8 +122,12 @@ func LoadRiskState(userId int) (RiskState, error) {
 		EscalationCount:          profile.EscalationCount,
 		EffectiveHalfLifeSeconds: profile.EffectiveHalfLifeSeconds,
 		LastEventAt:              profile.LastEventAt,
-		UserCreatedAt:            account.CreatedAt,
-		UserRole:                 account.Role,
+		UserCreatedAt:            userCreatedAt,
+		UserRole:                 userRole,
+		TrustScore:               trustSnap.TrustScore,
+		BaseTrustTier:            trustSnap.BaseTrustTier,
+		HasRealPaid:              trustSnap.HasRealPaid,
+		LinuxDOTrustLevel:        trustSnap.LinuxDOTrustLevel,
 	}
 	if err := cache.SetWithTTL(key, state, riskStateTTL); err != nil {
 		common.SysError(common.LogText("content risk state cache write failed: %s", err.Error()))
@@ -126,18 +146,7 @@ func ForgetRiskState(userId int) {
 
 // RiskThresholds converts the risk settings into the units profiles use.
 func RiskThresholds(cfg operation_setting.ContentSafetySetting) model.RiskThresholds {
-	return model.RiskThresholds{
-		HalfLifeSeconds:    float64(cfg.RiskHalfLifeHours) * 3600,
-		MaxHalfLifeSeconds: float64(cfg.RiskMaxHalfLifeHours) * 3600,
-		Watch:              float64(cfg.RiskWatchThreshold),
-		WatchExit:          float64(cfg.RiskWatchExitThreshold),
-		WatchLockSeconds:   int64(cfg.RiskWatchLockHours) * 3600,
-		ProbationSeconds:   int64(cfg.RiskProbationHours) * 3600,
-		RepeatMultiplier:   float64(cfg.RiskRepeatMultiplierPercent) / 100,
-		RepeatResetSeconds: int64(cfg.RiskRepeatResetDays) * 86400,
-		Restrict:           float64(cfg.RiskRestrictThreshold),
-		Block:              float64(cfg.RiskBlockThreshold),
-	}
+	return model.RiskThresholdsFromSetting(cfg)
 }
 
 func (s RiskState) profile() model.UserRiskProfile {
@@ -224,10 +233,20 @@ func ScoreRisk(cfg operation_setting.ContentSafetySetting, userId int, shadow bo
 		if result.Stale {
 			continue
 		}
-		ForgetRiskState(userId)
+		model.InvalidateUserRelayRiskStatus(userId)
 		outcome.Counted[i] = true
 		outcome.Delta += points
 		outcome.Score = int(math.Round(result.After))
+		if result.NewlyBlocked && !shadow {
+			var inviterID int
+			if err := model.DB.Model(&model.User{}).Where("id = ?", userId).Select("inviter_id").Scan(&inviterID).Error; err == nil && inviterID > 0 {
+				if suspended, sErr := model.EvaluateAndMaybeSuspendPromoter(inviterID); sErr != nil {
+					common.SysError(common.LogText("promoter health evaluation for inviter %d failed: %s", inviterID, sErr.Error()))
+				} else if suspended {
+					common.SysLog(common.LogText("promoter %d invitee declaration privilege auto-suspended due to high bad invitee ratio", inviterID))
+				}
+			}
+		}
 		if cfg.RiskNotifyEnabled {
 			notifyRiskEvent(event, result)
 		}

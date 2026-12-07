@@ -160,6 +160,8 @@ func ManageAffiliate(c *gin.Context) {
 		var revoked int64
 		revoked, err = model.RevokePromoterPendingClaims(id, action.Days, c.GetInt("role"))
 		responseData = gin.H{"revoked_count": revoked}
+	case "clear_promoter_suspension":
+		err = model.ClearPromoterClaimSuspension(id, c.GetInt("role"), action.Note)
 	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

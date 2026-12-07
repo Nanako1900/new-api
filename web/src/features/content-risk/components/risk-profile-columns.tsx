@@ -33,7 +33,13 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 
-import { RISK_LEVEL_PRESENTATION, RISK_LEVELS } from '../constants'
+import {
+  RISK_LEVEL_PRESENTATION,
+  RISK_LEVELS,
+  TRUST_SIGNAL_LABEL_KEYS,
+  TRUST_TIER_PRESENTATION,
+  type TrustTierValue,
+} from '../constants'
 import type {
   RiskLevelPresentation,
   RiskProfile,
@@ -47,6 +53,18 @@ function levelPresentation(level: string): RiskLevelPresentation {
   return known
     ? RISK_LEVEL_PRESENTATION[known]
     : { labelKey: level, variant: 'neutral' }
+}
+
+function trustTierPresentation(tier: number): RiskLevelPresentation {
+  if (tier === 1 || tier === 2 || tier === 3) {
+    return TRUST_TIER_PRESENTATION[tier as TrustTierValue]
+  }
+  return { labelKey: `T${tier}`, variant: 'neutral' }
+}
+
+function formatTrustSignal(t: TFunction, signal: string): string {
+  const key = TRUST_SIGNAL_LABEL_KEYS[signal]
+  return key ? t(key) : signal
 }
 
 const ZERO_TOLERANCE_REASON_PREFIX = 'zero_tolerance:'
@@ -213,6 +231,52 @@ export function useRiskProfileColumns(
           )
         },
         meta: { label: shadow ? t('Shadow score') : t('Score') },
+      },
+      {
+        id: 'trust',
+        header: t('Trust'),
+        size: 180,
+        cell: ({ row }) => {
+          const profile = row.original
+          if (
+            profile.trust_tier === undefined &&
+            profile.trust_score === undefined
+          ) {
+            return '—'
+          }
+          const tier = profile.trust_tier ?? 1
+          const tierBadge = trustTierPresentation(tier)
+          const score = profile.trust_score ?? 0
+          const signals = (profile.trust_signals ?? []).filter(
+            (sig) => sig !== 'admin_trusted'
+          )
+          return (
+            <div className='space-y-1'>
+              <div className='flex flex-wrap items-center gap-1'>
+                <StatusBadge
+                  label={`${tierBadge.labelKey} · ${formatNumber(score, locale)}`}
+                  variant={tierBadge.variant}
+                  copyable={false}
+                />
+                {!shadow &&
+                  profile.forced_sync &&
+                  profile.forced_sync_reason === 'low_trust_score' && (
+                    <StatusBadge
+                      label={t('Forced sync')}
+                      variant='warning'
+                      copyable={false}
+                    />
+                  )}
+              </div>
+              {signals.length > 0 && (
+                <div className='text-muted-foreground text-xs'>
+                  {signals.map((sig) => formatTrustSignal(t, sig)).join(' · ')}
+                </div>
+              )}
+            </div>
+          )
+        },
+        meta: { label: t('Trust') },
       },
       {
         accessorKey: 'trusted',

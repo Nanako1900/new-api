@@ -19,15 +19,17 @@ import (
 // AffiliateAccount is a cash ledger in CNY cents, independent of API quota and
 // registration gifts. A negative balance represents a reversal after payout.
 type AffiliateAccount struct {
-	UserID            int   `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
-	RateBPS           int   `json:"rate_bps"`
-	BalanceCents      int64 `json:"balance_cents" gorm:"type:bigint"`
-	EarnedCents       int64 `json:"earned_cents" gorm:"type:bigint"`
-	PaidCents         int64 `json:"paid_cents" gorm:"type:bigint"`
-	ReversedCents     int64 `json:"reversed_cents" gorm:"type:bigint"`
-	CanClaimInvitee   int   `json:"can_claim_invitee" gorm:"type:int;not null;default:0"`
-	DailyClaimLimit   int   `json:"daily_claim_limit" gorm:"type:int;not null;default:0"`
-	MonthlyClaimLimit int   `json:"monthly_claim_limit" gorm:"type:int;not null;default:0"`
+	UserID             int    `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
+	RateBPS            int    `json:"rate_bps"`
+	BalanceCents       int64  `json:"balance_cents" gorm:"type:bigint"`
+	EarnedCents        int64  `json:"earned_cents" gorm:"type:bigint"`
+	PaidCents          int64  `json:"paid_cents" gorm:"type:bigint"`
+	ReversedCents      int64  `json:"reversed_cents" gorm:"type:bigint"`
+	CanClaimInvitee    int    `json:"can_claim_invitee" gorm:"type:int;not null;default:0"`
+	DailyClaimLimit    int    `json:"daily_claim_limit" gorm:"type:int;not null;default:0"`
+	MonthlyClaimLimit  int    `json:"monthly_claim_limit" gorm:"type:int;not null;default:0"`
+	ClaimSuspendedAt   int64  `json:"claim_suspended_at" gorm:"type:bigint"`
+	ClaimSuspendReason string `json:"claim_suspend_reason" gorm:"type:varchar(255)"`
 }
 
 // AffiliateOrder only exists for eligible orders created after feature rollout.
@@ -196,6 +198,10 @@ func (a AffiliateAction) Validate() error {
 		if a.Days < 1 || a.Days > 365 || a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
 			return ErrAffiliateSettings
 		}
+	case "clear_promoter_suspension":
+		if a.Note == "" || len(a.Note) > 500 || strings.TrimSpace(a.Note) != a.Note {
+			return ErrAffiliateSettings
+		}
 	default:
 		return ErrAffiliateSettings
 	}
@@ -218,6 +224,8 @@ func (a AffiliateAction) VerificationContext() map[string]any {
 		context["monthly_claim_limit"] = a.MonthlyClaimLimit
 	case "revoke_pending_claims":
 		context["days"], context["note"] = a.Days, a.Note
+	case "clear_promoter_suspension":
+		context["note"] = a.Note
 	}
 	return context
 }
@@ -234,6 +242,24 @@ var (
 	ErrAffiliateBindExpired  = common.NewMessage("The inviter binding grace period has expired")
 	ErrAffiliateSelfInvite   = common.NewMessage("You cannot use your own invitation code")
 )
+
+// ResolveInviterIDForSignup validates affCode uniformly across all
+// registration entry points (email, OAuth, WeChat), enforcing exact case match
+// and enabled inviter status. Invitation binding never alters trust scores.
+func ResolveInviterIDForSignup(rawCode string) int {
+	code := strings.TrimSpace(rawCode)
+	if code == "" || len(code) > 32 || DB == nil {
+		return 0
+	}
+	var inviter User
+	if err := DB.Select("id", "aff_code", "status").Where("aff_code = ?", code).First(&inviter).Error; err != nil {
+		return 0
+	}
+	if inviter.AffCode != code || inviter.Status != common.UserStatusEnabled {
+		return 0
+	}
+	return inviter.Id
+}
 
 func inviterBindWindowSeconds() int64 {
 	cfg := operation_setting.GetBonusRiskSetting()

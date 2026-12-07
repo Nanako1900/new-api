@@ -52,7 +52,7 @@ export const CONTENT_SAFETY_INT_LIMITS = {
   review_sample_percent: { min: 1, max: 100 },
   review_budget_per_minute: { min: 0, max: 100000 },
   pass_log_percent: { min: 0, max: 100 },
-  sync_new_user_days: { min: 0, max: 365 },
+  sync_min_trust_score: { min: 0, max: 100 },
   cache_ttl_seconds: { min: 0, max: 604800 },
   log_retention_days: { min: 1, max: 3650 },
   // Risk control section.
@@ -127,7 +127,7 @@ export function createRequestChecksSchema(
         review_budget_per_minute: integerWithin('review_budget_per_minute'),
         pass_log_percent: integerWithin('pass_log_percent'),
         sync_all: z.boolean(),
-        sync_new_user_days: integerWithin('sync_new_user_days'),
+        sync_min_trust_score: integerWithin('sync_min_trust_score'),
         sync_groups: z.string(),
         cache_ttl_seconds: integerWithin('cache_ttl_seconds'),
         log_retention_days: integerWithin('log_retention_days'),
@@ -200,7 +200,8 @@ export function requestChecksFormValues(
         settings['content_safety_setting.review_budget_per_minute'],
       pass_log_percent: settings['content_safety_setting.pass_log_percent'],
       sync_all: settings['content_safety_setting.sync_all'],
-      sync_new_user_days: settings['content_safety_setting.sync_new_user_days'],
+      sync_min_trust_score:
+        settings['content_safety_setting.sync_min_trust_score'],
       sync_groups: settings['content_safety_setting.sync_groups'],
       cache_ttl_seconds: settings['content_safety_setting.cache_ttl_seconds'],
       log_retention_days: settings['content_safety_setting.log_retention_days'],

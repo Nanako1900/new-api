@@ -54,7 +54,7 @@ type ContentSafetySetting struct {
 	// of it off-peak, the sample and the budget at peak.
 	ReviewBudgetPerMinute int    `json:"review_budget_per_minute"`
 	SyncAll               bool   `json:"sync_all"`
-	SyncNewUserDays       int    `json:"sync_new_user_days"`
+	SyncMinTrustScore     int    `json:"sync_min_trust_score"`
 	SyncGroups            string `json:"sync_groups"`
 	CacheTTLSeconds       int    `json:"cache_ttl_seconds"`
 	LogRetentionDays      int    `json:"log_retention_days"`
@@ -90,14 +90,15 @@ var ContentSafetyCategories = []string{"sexual_minors", "weapons", "terrorism", 
 
 const ContentSafetyOptionPrefix = "content_safety_setting."
 
-// RetiredContentSafetyOptionKeys are the options of the keyword-triggered
-// review. Stored rows of them are ignored, so an old database or an old
-// frontend cannot break the request policy.
+// RetiredContentSafetyOptionKeys are retired content safety options. Stored
+// rows of them are ignored, so an old database or an old frontend cannot break
+// the request policy.
 var RetiredContentSafetyOptionKeys = []string{
 	ContentSafetyOptionPrefix + "review_enabled",
 	ContentSafetyOptionPrefix + "review_words",
 	ContentSafetyOptionPrefix + "window_chars",
 	ContentSafetyOptionPrefix + "max_windows",
+	ContentSafetyOptionPrefix + "sync_new_user_days",
 }
 
 var contentSafetySetting = ContentSafetySetting{
@@ -114,7 +115,7 @@ var contentSafetySetting = ContentSafetySetting{
 	AsyncRatePerMinute:       300,
 	PassLogPercent:           10,
 	ReviewSamplePercent:      100,
-	SyncNewUserDays:          3,
+	SyncMinTrustScore:        60,
 	CacheTTLSeconds:          86400,
 	LogRetentionDays:         30,
 	ReviewEngine:             ContentReviewEngineLLMJSON,
@@ -156,7 +157,7 @@ var contentSafetyIntOptions = []contentSafetyIntOption{
 	{"pass_log_percent", 0, 100, func(s *ContentSafetySetting) *int { return &s.PassLogPercent }},
 	{"review_sample_percent", 1, 100, func(s *ContentSafetySetting) *int { return &s.ReviewSamplePercent }},
 	{"review_budget_per_minute", 0, 100000, func(s *ContentSafetySetting) *int { return &s.ReviewBudgetPerMinute }},
-	{"sync_new_user_days", 0, 365, func(s *ContentSafetySetting) *int { return &s.SyncNewUserDays }},
+	{"sync_min_trust_score", 0, 100, func(s *ContentSafetySetting) *int { return &s.SyncMinTrustScore }},
 	{"cache_ttl_seconds", 0, 604800, func(s *ContentSafetySetting) *int { return &s.CacheTTLSeconds }},
 	{"log_retention_days", 1, 3650, func(s *ContentSafetySetting) *int { return &s.LogRetentionDays }},
 	{"risk_half_life_hours", 1, 8760, func(s *ContentSafetySetting) *int { return &s.RiskHalfLifeHours }},

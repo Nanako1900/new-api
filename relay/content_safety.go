@@ -212,11 +212,11 @@ func reviewEngineKey(cfg operation_setting.ContentSafetySetting) string {
 
 // needsSyncReview reports whether an enforced review holds the request until
 // the reviewer answers: for every account with sync_all, for accounts in a
-// listed group or younger than sync_new_user_days, for accounts at the watch
-// risk level or above, and for accounts whose background reviews were
-// recently dropped. Trusted accounts are always reviewed in the background.
-// The group is the account's own; the group a token selects is the caller's
-// choice.
+// listed group, for accounts at the watch risk level or above, for low-trust
+// accounts whose registration trust score is below sync_min_trust_score, and
+// for accounts whose background reviews were recently dropped. Trusted accounts
+// are always reviewed in the background. The group is the account's own; the
+// group a token selects is the caller's choice.
 func needsSyncReview(c *gin.Context, info *relaycommon.RelayInfo, cfg operation_setting.ContentSafetySetting) bool {
 	state, ok := common.GetContextKeyType[contentsafety.RiskState](c, constant.ContextKeyContentRiskState)
 	if !ok {
@@ -233,10 +233,10 @@ func needsSyncReview(c *gin.Context, info *relaycommon.RelayInfo, cfg operation_
 		return true
 	}
 	now := common.GetTimestamp()
-	if cfg.SyncNewUserDays > 0 && state.UserCreatedAt > 0 && now-state.UserCreatedAt < int64(cfg.SyncNewUserDays)*86400 {
+	if state.Level(now, contentsafety.RiskThresholds(cfg)) != model.RiskLevelNormal {
 		return true
 	}
-	if state.Level(now, contentsafety.RiskThresholds(cfg)) != model.RiskLevelNormal {
+	if cfg.SyncMinTrustScore > 0 && state.TrustScore < cfg.SyncMinTrustScore {
 		return true
 	}
 	return contentsafety.SyncForced(c.Request.Context(), info.UserId)

@@ -414,6 +414,19 @@ export type BillingSettings = {
   'bonus_risk_setting.zero_paid_max_rpm': number
   'bonus_risk_setting.zero_paid_max_concurrency': number
   'bonus_risk_setting.zero_paid_blocked_models': string[]
+  'bonus_risk_setting.trust_score_linuxdo_tl0': number
+  'bonus_risk_setting.trust_score_linuxdo_tl1': number
+  'bonus_risk_setting.trust_score_linuxdo_tl2': number
+  'bonus_risk_setting.trust_score_linuxdo_tl3': number
+  'bonus_risk_setting.trust_score_linuxdo_tl4': number
+  'bonus_risk_setting.trust_score_standard_identity': number
+  'bonus_risk_setting.trust_score_custom_domain': number
+  'bonus_risk_setting.trust_score_real_paid_bonus': number
+  'bonus_risk_setting.trust_score_duplicate_identity_penalty': number
+  'bonus_risk_setting.trust_score_subnet_cluster_penalty': number
+  'bonus_risk_setting.trust_score_subnet_cluster_threshold': number
+  'bonus_risk_setting.promoter_auto_suspend_min_claims': number
+  'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent': number
 }
 
 export type OperationsSettings = {

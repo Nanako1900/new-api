@@ -132,6 +132,36 @@ const BILLING_SECTIONS = [
             settings['bonus_risk_setting.zero_paid_max_concurrency'],
           zeroPaidBlockedModels:
             settings['bonus_risk_setting.zero_paid_blocked_models'],
+          trustScoreLinuxDOTL0:
+            settings['bonus_risk_setting.trust_score_linuxdo_tl0'],
+          trustScoreLinuxDOTL1:
+            settings['bonus_risk_setting.trust_score_linuxdo_tl1'],
+          trustScoreLinuxDOTL2:
+            settings['bonus_risk_setting.trust_score_linuxdo_tl2'],
+          trustScoreLinuxDOTL3:
+            settings['bonus_risk_setting.trust_score_linuxdo_tl3'],
+          trustScoreLinuxDOTL4:
+            settings['bonus_risk_setting.trust_score_linuxdo_tl4'],
+          trustScoreStandardIdentity:
+            settings['bonus_risk_setting.trust_score_standard_identity'],
+          trustScoreCustomDomain:
+            settings['bonus_risk_setting.trust_score_custom_domain'],
+          trustScoreRealPaidBonus:
+            settings['bonus_risk_setting.trust_score_real_paid_bonus'],
+          trustScoreDuplicateIdentityPenalty:
+            settings[
+              'bonus_risk_setting.trust_score_duplicate_identity_penalty'
+            ],
+          trustScoreSubnetClusterPenalty:
+            settings['bonus_risk_setting.trust_score_subnet_cluster_penalty'],
+          trustScoreSubnetClusterThreshold:
+            settings['bonus_risk_setting.trust_score_subnet_cluster_threshold'],
+          promoterAutoSuspendMinClaims:
+            settings['bonus_risk_setting.promoter_auto_suspend_min_claims'],
+          promoterAutoSuspendBadRatePercent:
+            settings[
+              'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent'
+            ],
         }}
       />
     ),

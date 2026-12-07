@@ -135,6 +135,7 @@ type UserBonusBucketView struct {
 
 type UserBonusOverview struct {
 	Enabled              bool                  `json:"enabled"`
+	TrustScore           int                   `json:"trust_score"`
 	TrustTier            int                   `json:"trust_tier"`
 	HasLinuxDO           bool                  `json:"has_linuxdo"`
 	LinuxDOTrustLevel    int                   `json:"linuxdo_trust_level"`
@@ -338,40 +339,16 @@ func isRealPaidThresholdMet(paidCNY float64, thresholdCNY float64) bool {
 	return paidCNY >= thresholdCNY
 }
 
-// EvaluateUserTrustTierWithTx computes a user's current Trust Tier (T1/T2/T3)
-// and cumulative real paid CNY amount.
+// EvaluateUserTrustTierWithTx computes a user's current effective Trust Tier
+// (T1/T2/T3) and cumulative real paid CNY amount from the unified TrustScore
+// snapshot (incorporating LinuxDO levels, real payments, anti-sybil penalties,
+// and active content-safety risk demotion).
 func EvaluateUserTrustTierWithTx(tx *gorm.DB, user *User, linuxDOHealthy *bool) (int, float64, error) {
-	cfg := operation_setting.GetBonusRiskSetting()
-	paidCNY, err := QueryUserRealPaidCNYWithTx(tx, user.Id)
+	snap, err := EvaluateUserTrustSnapshotWithTx(tx, user, linuxDOHealthy)
 	if err != nil {
 		return TrustTierT1, 0, err
 	}
-	if user == nil {
-		return TrustTierT1, paidCNY, nil
-	}
-	linuxDOQualified := strings.TrimSpace(user.LinuxDOId) != "" &&
-		user.LinuxDOTrustLevel >= cfg.LinuxDOMinTrustLevelForBonus &&
-		(linuxDOHealthy == nil || *linuxDOHealthy)
-	if linuxDOQualified || isRealPaidThresholdMet(paidCNY, cfg.FirstPaidUnlockThresholdCNY) {
-		return TrustTierT3, paidCNY, nil
-	}
-	if strings.TrimSpace(user.Email) != "" {
-		domain := operation_setting.EmailDomain(user.Email)
-		if operation_setting.IsDisposableEmailDomain(domain) {
-			return TrustTierT1, paidCNY, nil
-		}
-		if operation_setting.IsTrustedEmailDomain(domain) {
-			return TrustTierT2, paidCNY, nil
-		}
-		return TrustTierT1, paidCNY, nil
-	}
-	if strings.TrimSpace(user.GitHubId) != "" ||
-		strings.TrimSpace(user.DiscordId) != "" ||
-		strings.TrimSpace(user.OidcId) != "" ||
-		strings.TrimSpace(user.WeChatId) != "" {
-		return TrustTierT2, paidCNY, nil
-	}
-	return TrustTierT1, paidCNY, nil
+	return snap.EffectiveTrustTier, snap.RealPaidCNY, nil
 }
 
 func lockBonusRegisterNetworkTx(tx *gorm.DB, registerNet string) error {
@@ -418,21 +395,12 @@ func EvaluateAndGrantSignupBonusesTx(tx *gorm.DB, user *User, ctx SignupBonusCon
 		strings.TrimSpace(user.LinuxDOId) != "" &&
 		ctx.LinuxDOTrustLevel >= cfg.LinuxDOMinTrustLevelForBonus
 
-	tier := TrustTierT1
-	switch {
-	case linuxDOHealthy:
-		tier = TrustTierT3
-	case strings.TrimSpace(user.Email) != "":
-		domain := operation_setting.EmailDomain(user.Email)
-		if !operation_setting.IsDisposableEmailDomain(domain) && operation_setting.IsTrustedEmailDomain(domain) {
-			tier = TrustTierT2
-		}
-	case strings.TrimSpace(user.GitHubId) != "" ||
-		strings.TrimSpace(user.DiscordId) != "" ||
-		strings.TrimSpace(user.OidcId) != "" ||
-		strings.TrimSpace(user.WeChatId) != "":
-		tier = TrustTierT2
+	linuxDOActive := ctx.LinuxDOVerified && ctx.LinuxDOActive && !ctx.LinuxDOSilenced
+	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, user, &linuxDOActive)
+	if err != nil {
+		return summary, err
 	}
+	tier := trustSnap.EffectiveTrustTier
 
 	identities := CollectUserBenefitIdentities(user)
 
@@ -674,6 +642,14 @@ func OnLinuxDOVerifiedWithTx(tx *gorm.DB, userID int, linuxDOID string, trustLev
 	if !active || silenced || strings.TrimSpace(user.LinuxDOId) == "" || trustLevel < cfg.LinuxDOMinTrustLevelForBonus {
 		return summary, nil
 	}
+	linuxDOHealthy := true
+	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, &user, &linuxDOHealthy)
+	if err != nil {
+		return summary, err
+	}
+	if trustSnap.ContentRiskBlocked {
+		return summary, nil
+	}
 
 	source := BonusSourceLinuxDOLogin
 	if isNewBind {
@@ -796,6 +772,13 @@ func UnlockPendingBonusesOnRealPaymentTx(tx *gorm.DB, userID int, tradeNo string
 		return summary, err
 	}
 	if !isRealPaidThresholdMet(paidCNY, cfg.FirstPaidUnlockThresholdCNY) {
+		return summary, nil
+	}
+	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, &user, nil)
+	if err != nil {
+		return summary, err
+	}
+	if trustSnap.ContentRiskBlocked {
 		return summary, nil
 	}
 	return unlockPendingBonusGrantsLockedTx(tx, &user, BonusUnlockTriggerFirstPaid, tradeNo, common.GetTimestamp(), false)
@@ -1010,14 +993,15 @@ func GetUserBonusOverview(userID int) (*UserBonusOverview, error) {
 	if err := DB.First(&user, userID).Error; err != nil {
 		return nil, err
 	}
-	tier, paidCNY, err := EvaluateUserTrustTierWithTx(DB, &user, nil)
+	snap, err := EvaluateUserTrustSnapshotWithTx(DB, &user, nil)
 	if err != nil {
 		return nil, err
 	}
-	overview.TrustTier = tier
-	overview.HasLinuxDO = strings.TrimSpace(user.LinuxDOId) != ""
-	overview.LinuxDOTrustLevel = user.LinuxDOTrustLevel
-	overview.RealPaidCNY = paidCNY
+	overview.TrustScore = snap.TrustScore
+	overview.TrustTier = snap.EffectiveTrustTier
+	overview.HasLinuxDO = snap.HasLinuxDO
+	overview.LinuxDOTrustLevel = snap.LinuxDOTrustLevel
+	overview.RealPaidCNY = snap.RealPaidCNY
 
 	var grants []UserBonusGrant
 	if err := DB.Where("user_id = ?", userID).Find(&grants).Error; err != nil {

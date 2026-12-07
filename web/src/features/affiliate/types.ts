@@ -24,6 +24,11 @@ export interface PromoterHealthMetrics {
   t3_user_count: number
   paid_user_count: number
   banned_user_count: number
+  content_watched_count?: number
+  content_blocked_count?: number
+  duplicate_identity_count?: number
+  claim_suspended_at?: number
+  claim_suspend_reason?: string
 }
 
 export interface AffiliateSummary {
@@ -43,6 +48,8 @@ export interface AffiliateSummary {
   can_claim_invitee?: number
   daily_claim_limit?: number
   monthly_claim_limit?: number
+  claim_suspended_at?: number
+  claim_suspend_reason?: string
   effective_daily_claim_limit?: number
   effective_monthly_claim_limit?: number
   daily_claims_used?: number
@@ -119,6 +126,11 @@ export type AffiliateAction =
       user_id: number
       action: 'revoke_pending_claims'
       days: number
+      note: string
+    }
+  | {
+      user_id: number
+      action: 'clear_promoter_suspension'
       note: string
     }
 

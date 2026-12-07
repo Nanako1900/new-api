@@ -39,6 +39,7 @@ const contentRiskSearchSchema = z.object({
     .optional()
     .catch(undefined),
   trusted: z.boolean().optional().catch(undefined),
+  trust_tier: z.number().int().min(1).max(3).optional().catch(undefined),
   user_id: z.number().int().positive().optional().catch(undefined),
   username: z.string().optional().catch(undefined),
 })

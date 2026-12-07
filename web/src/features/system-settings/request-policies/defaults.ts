@@ -66,7 +66,7 @@ export type ContentSafetySettings = {
   'content_safety_setting.review_budget_per_minute': number
   'content_safety_setting.pass_log_percent': number
   'content_safety_setting.sync_all': boolean
-  'content_safety_setting.sync_new_user_days': number
+  'content_safety_setting.sync_min_trust_score': number
   'content_safety_setting.sync_groups': string
   'content_safety_setting.cache_ttl_seconds': number
   'content_safety_setting.log_retention_days': number
@@ -140,7 +140,7 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'content_safety_setting.review_budget_per_minute': 0,
   'content_safety_setting.pass_log_percent': 10,
   'content_safety_setting.sync_all': false,
-  'content_safety_setting.sync_new_user_days': 3,
+  'content_safety_setting.sync_min_trust_score': 60,
   'content_safety_setting.sync_groups': '',
   'content_safety_setting.cache_ttl_seconds': 86400,
   'content_safety_setting.log_retention_days': 30,

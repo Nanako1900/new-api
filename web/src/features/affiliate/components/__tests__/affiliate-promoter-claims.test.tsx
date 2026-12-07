@@ -216,4 +216,45 @@ describe('AffiliateCard self-bind and promoter declaration flows', () => {
       })
     )
   })
+
+  test('disables declaration form and shows suspension alert when promoter claims are auto-suspended', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/user/affiliate') {
+        return {
+          data: {
+            success: true,
+            data: {
+              user_id: 42,
+              inviter_id: 0,
+              inviter_name: '',
+              invite_count: 10,
+              rate_bps: 1000,
+              balance_cents: 0,
+              earned_cents: 0,
+              paid_cents: 0,
+              reversed_cents: 0,
+              can_claim_invitee: 1,
+              claim_suspended_at: 1795000000,
+              claim_suspend_reason: 'auto_suspend: bad_rate=40% (4/10)',
+            },
+          },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: { page: 1, page_size: 20, total: 0, items: [] },
+        },
+      }
+    })
+
+    renderAffiliateCard()
+
+    expect(
+      await screen.findByText('Declaration privilege suspended')
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Declare User ID' })
+    ).toBeDisabled()
+  })
 })

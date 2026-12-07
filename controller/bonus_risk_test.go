@@ -263,6 +263,14 @@ func TestBonusRiskEmailCanonicalizationAndOptionValidation(t *testing.T) {
 	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.zero_paid_blocked_models", "not-json"))
 	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.zero_paid_blocked_models", `["bad model"]`))
 	assert.NoError(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.zero_paid_blocked_models", `["claude-opus-*","o1-pro"]`))
+	assert.NoError(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.trust_score_linuxdo_tl0", "55"))
+	assert.NoError(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.trust_score_linuxdo_tl4", "95"))
+	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.trust_score_linuxdo_tl1", "101"))
+	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.trust_score_custom_domain", "-1"))
+	assert.NoError(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.promoter_auto_suspend_min_claims", "10"))
+	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.promoter_auto_suspend_min_claims", "0"))
+	assert.NoError(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.promoter_auto_suspend_bad_rate_percent", "30"))
+	assert.Error(t, operation_setting.ValidateBonusRiskOption("bonus_risk_setting.promoter_auto_suspend_bad_rate_percent", "101"))
 }
 
 func TestBonusRiskTieredSignupSubnetDedupAndQuotaForInviteeRemoved(t *testing.T) {
@@ -314,6 +322,17 @@ func TestBonusRiskTieredSignupSubnetDedupAndQuotaForInviteeRemoved(t *testing.T)
 	assert.Equal(t, model.BonusGrantStatusPendingUnlock, u2Grant.Status)
 	assert.Equal(t, int64(100000), u2Grant.Quota)
 
+	// 3b. A 3rd unpaid account on another host in the same IPv4 /24 within 7 days
+	// triggers the anti-sybil subnet cluster penalty (40 - 20 = 20 -> T1 pending_unlock).
+	uCluster := model.User{Username: "cluster24", Password: "Password123!", DisplayName: "cluster24", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.88"}
+	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "cluster24@qq.com"), &uCluster, 0, nil))
+	assert.Equal(t, 0, uCluster.Quota)
+	clusterSnap, err := model.EvaluateUserTrustSnapshotWithTx(db, &uCluster, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 20, clusterSnap.TrustScore)
+	assert.Equal(t, model.TrustTierT1, clusterSnap.EffectiveTrustTier)
+	assert.Contains(t, clusterSnap.Signals, model.TrustSignalSubnetCluster)
+
 	// 4. IPv6 /64 subnet cap works across different hosts inside the same /64.
 	u6a := model.User{Username: "v6a", Password: "Password123!", DisplayName: "v6a", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "2001:db8:abcd:1::11"}
 	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "v6a@163.com"), &u6a, 0, nil))
@@ -348,15 +367,15 @@ func TestBonusRiskTieredSignupSubnetDedupAndQuotaForInviteeRemoved(t *testing.T)
 	err = service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "u3@my-farm-domain.xyz"), &uCap, 0, nil)
 	assert.ErrorIs(t, err, model.ErrCustomDomainRegisterLimit)
 
-	// 7. Gmail canonical dedup survives HardDelete.
-	uGmail := model.User{Username: "gmail1", Password: "Password123!", DisplayName: "gmail1", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.88"}
+	// 7. Gmail canonical dedup survives HardDelete (use a fresh /24 subnet).
+	uGmail := model.User{Username: "gmail1", Password: "Password123!", DisplayName: "gmail1", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "192.0.2.88"}
 	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "farm.user@gmail.com"), &uGmail, 0, nil))
 	assert.Equal(t, 100000, uGmail.Quota)
 
 	_, err = model.HardDeleteUserById(uGmail.Id)
 	require.NoError(t, err)
 
-	uGmail2 := model.User{Username: "gmail2", Password: "Password123!", DisplayName: "gmail2", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.89"}
+	uGmail2 := model.User{Username: "gmail2", Password: "Password123!", DisplayName: "gmail2", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "192.0.2.89"}
 	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "farmuser+alias2@googlemail.com"), &uGmail2, 0, nil))
 	assert.Equal(t, 0, uGmail2.Quota)
 
@@ -1386,4 +1405,15 @@ func TestBonusRiskPR3CheckinT3GateAndZeroPaidRelayGuard(t *testing.T) {
 	wPaid := callGuard(uT2.Id, false)
 	assert.Equal(t, http.StatusOK, wPaid.Code)
 	assert.Contains(t, wPaid.Body.String(), `"restricted":false`)
+
+	// Content risk violation demotes unpaid LinuxDO T3 account so ZeroPaidRelayGuard restricts it again.
+	cfg.ZeroPaidGuardApplyToT3 = false
+	require.NoError(t, db.AutoMigrate(&model.UserRiskProfile{}))
+	thresholds := model.RiskThresholdsFromSetting(operation_setting.GetContentSafetySetting().Bounded())
+	_, err := model.RecordRiskEvent(model.RiskEvent{UserId: uT3.Id, Unsafe: true, Points: 40, Now: common.GetTimestamp(), Thresholds: thresholds})
+	require.NoError(t, err)
+	model.InvalidateUserRelayRiskStatus(uT3.Id)
+	wT3Risk := callGuard(uT3.Id, false)
+	assert.Equal(t, http.StatusOK, wT3Risk.Code)
+	assert.Contains(t, wT3Risk.Body.String(), `"restricted":true`, "active content risk strips unpaid T3 exemption")
 }

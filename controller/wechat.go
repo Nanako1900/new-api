@@ -81,16 +81,18 @@ func WeChatAuth(c *gin.Context) {
 		}
 	} else {
 		if common.RegisterEnabled {
+			inviterId := model.ResolveInviterIDForSignup(c.Query("aff"))
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
+			user.InviterId = inviterId
 			if c != nil && c.Request != nil {
 				user.RegisterIP = model.NormalizeClientIP(c.ClientIP())
 			}
 
 			var bonusSummary *model.BonusMutationSummary
 			if err := model.UserCreationTransaction(func(tx *gorm.DB) error {
-				if err := user.InsertWithGeneratedUsername(tx, 0, "wechat_"); err != nil {
+				if err := user.InsertWithGeneratedUsername(tx, inviterId, "wechat_"); err != nil {
 					return err
 				}
 				var err error
@@ -103,7 +105,7 @@ func WeChatAuth(c *gin.Context) {
 				return
 			}
 			model.FinalizeBonusMutation(user.Id, bonusSummary, "wechat signup bonus")
-			user.FinishInsert(0)
+			user.FinishInsert(inviterId)
 		} else {
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
 			return

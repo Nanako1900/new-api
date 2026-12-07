@@ -25,6 +25,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -74,21 +75,60 @@ function PromoterControlsPanel(props: {
   ])
 
   const health = props.summary.promoter_health
+  const claimSuspendedAt =
+    health?.claim_suspended_at ?? props.summary.claim_suspended_at ?? 0
+  const claimSuspendReason =
+    health?.claim_suspend_reason ?? props.summary.claim_suspend_reason ?? ''
 
   return (
     <div className='space-y-6'>
+      {claimSuspendedAt > 0 && (
+        <Alert variant='destructive'>
+          <AlertTitle>{t('Promoter declarations auto-suspended')}</AlertTitle>
+          <AlertDescription className='space-y-2'>
+            <p>
+              {t(
+                'Only this promoter’s invitee User ID declaration privilege is paused. Their own account trust score and API access remain unaffected.'
+              )}
+            </p>
+            {claimSuspendReason && (
+              <p className='font-mono text-xs'>{claimSuspendReason}</p>
+            )}
+            <div className='pt-1'>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={props.disabled}
+                onClick={() =>
+                  props.onSubmit({
+                    user_id: props.summary.user_id,
+                    action: 'clear_promoter_suspension',
+                    note: '',
+                  })
+                }
+              >
+                {t('Lift claim suspension')}
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {health && (
         <div className='border-border bg-muted/30 space-y-2 rounded-lg border p-4'>
           <h4 className='text-sm font-semibold'>
             {t('Promoter Health Metrics')}
           </h4>
-          <dl className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+          <dl className='grid grid-cols-2 gap-3 sm:grid-cols-5'>
             {[
               [t('Total claims'), health.total_claims],
               [t('Bound users'), health.bound_users],
               [t('High Trust (T3) users'), health.t3_user_count],
               [t('Paid users'), health.paid_user_count],
               [t('Banned users'), health.banned_user_count],
+              [t('Content watched'), health.content_watched_count ?? 0],
+              [t('Content blocked'), health.content_blocked_count ?? 0],
+              [t('Duplicate identity'), health.duplicate_identity_count ?? 0],
               [t('Granted post-reply'), health.granted_rewards],
               [t('Pending unlock'), health.pending_unlock_grants],
             ].map(([label, val]) => (
@@ -266,7 +306,8 @@ export function AffiliateAdminDialog(props: {
   const requiresNote =
     pending?.action === 'withdrawal' ||
     pending?.action === 'reversal' ||
-    pending?.action === 'revoke_pending_claims'
+    pending?.action === 'revoke_pending_claims' ||
+    pending?.action === 'clear_promoter_suspension'
 
   let description = t(
     'Save this invitation relationship and cashback rate for future orders?'
@@ -296,6 +337,11 @@ export function AffiliateAdminDialog(props: {
     description = t(
       'Revoke all pending-unlock Post Reply Bonuses issued by this promoter in the last {{days}} days?',
       { days: pending.days }
+    )
+  }
+  if (pending?.action === 'clear_promoter_suspension') {
+    description = t(
+      'Lift the declaration suspension for this promoter so they can declare invitee User IDs again?'
     )
   }
 

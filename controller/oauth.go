@@ -575,10 +575,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	}
 
 	// Handle affiliate code
-	inviterId := 0
-	if affiliateCode != "" {
-		inviterId, _ = model.GetUserIdByAffCode(affiliateCode)
-	}
+	inviterId := model.ResolveInviterIDForSignup(affiliateCode)
 	user.InviterId = inviterId
 
 	signupBonusCtx := model.SignupBonusContext{Source: model.BonusSourceSignup}

@@ -118,6 +118,7 @@ func ClaimAffiliateInvitee(c *gin.Context) {
 			})
 		}
 		if !errors.Is(err, model.ErrPromoterClaimNotAuthorized) &&
+			!errors.Is(err, model.ErrPromoterClaimSuspended) &&
 			!errors.Is(err, model.ErrPromoterClaimDailyLimit) &&
 			!errors.Is(err, model.ErrPromoterClaimMonthlyLimit) {
 			if recordPromoterClaimFailure(promoterID) {
@@ -126,7 +127,7 @@ func ClaimAffiliateInvitee(c *gin.Context) {
 				})
 			}
 		}
-		if errors.Is(err, model.ErrPromoterClaimNotAuthorized) {
+		if errors.Is(err, model.ErrPromoterClaimNotAuthorized) || errors.Is(err, model.ErrPromoterClaimSuspended) {
 			common.ApiErrorStatus(c, http.StatusForbidden, err)
 			return
 		}

@@ -51,6 +51,11 @@ export type RiskProfile = {
   escalation_count?: number
   effective_half_life_hours?: number
   estimated_normal_at?: number
+  trust_score?: number
+  trust_tier?: number
+  trust_signals?: string[]
+  forced_sync?: boolean
+  forced_sync_reason?: string
 }
 
 /** Query parameters of the list endpoint. */
@@ -60,6 +65,7 @@ export type RiskProfileFilters = {
   view: RiskView
   level?: RiskLevel
   trusted?: boolean
+  trust_tier?: number
   user_id?: number
   username?: string
 }

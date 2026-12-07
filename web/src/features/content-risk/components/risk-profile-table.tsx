@@ -52,6 +52,7 @@ export function RiskProfileTable() {
     view: search.view ?? 'enforce',
     level: search.level,
     trusted: search.trusted,
+    trust_tier: search.trust_tier,
     user_id: search.user_id,
     username: search.username,
   }
@@ -89,6 +90,7 @@ export function RiskProfileTable() {
     view?: RiskView
     level?: RiskProfileFilters['level']
     trusted?: boolean
+    trust_tier?: number
     user_id?: number
     username?: string
   }) =>
