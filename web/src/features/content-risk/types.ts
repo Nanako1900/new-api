@@ -23,6 +23,34 @@ export type RiskLevel = 'normal' | 'watch' | 'restrict' | 'blocked'
 /** Which score the page shows: the acting one or the shadow-mode one. */
 export type RiskView = 'enforce' | 'shadow'
 
+/** Whether to list only accounts with stored risk profiles or all accounts. */
+export type RiskScope = 'risk_only' | 'all'
+
+export type TrustScoreFactor = {
+  code: string
+  delta: number
+}
+
+export type RiskDecisionStep = {
+  id: string
+  status: 'hit' | 'pass' | 'skip'
+}
+
+export type RiskPolicySummary = {
+  review_mode: string
+  review_sample_percent: number
+  async_sample_percent: number
+  sync_all: boolean
+  sync_min_trust_score: number
+  watch_threshold: number
+  watch_exit_threshold: number
+  watch_lock_hours: number
+  probation_hours: number
+  restrict_threshold: number
+  restrict_rpm: number
+  block_threshold: number
+}
+
 /**
  * One account of GET /api/content_safety/risk_profiles. Scores carry two
  * decimals and timestamps are Unix seconds. Levels stay plain strings because
@@ -52,10 +80,17 @@ export type RiskProfile = {
   effective_half_life_hours?: number
   estimated_normal_at?: number
   trust_score?: number
+  base_trust_tier?: number
   trust_tier?: number
   trust_signals?: string[]
+  trust_breakdown?: TrustScoreFactor[]
+  user_group?: string
   forced_sync?: boolean
   forced_sync_reason?: string
+  sync_forced_by_queue?: boolean
+  review_path?: string
+  review_sample_percent?: number
+  decision_steps?: RiskDecisionStep[]
 }
 
 /** Query parameters of the list endpoint. */
@@ -63,6 +98,7 @@ export type RiskProfileFilters = {
   p: number
   page_size: number
   view: RiskView
+  scope?: RiskScope
   level?: RiskLevel
   trusted?: boolean
   trust_tier?: number
@@ -76,6 +112,7 @@ export type RiskProfilePage = {
   total: number
   page: number
   page_size: number
+  policy?: RiskPolicySummary
 }
 
 export type RiskLevelPresentation = {

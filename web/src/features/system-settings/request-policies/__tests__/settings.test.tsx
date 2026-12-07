@@ -343,6 +343,11 @@ describe('request policy settings', () => {
         name: 'Minimum trust score for async review',
       })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('spinbutton', {
+        name: 'High-trust async review sample (%)',
+      })
+    ).not.toBeInTheDocument()
     await selectMode('Enforce')
     expect(
       screen.getByRole('switch', { name: 'Review every account first' })
@@ -352,7 +357,40 @@ describe('request policy settings', () => {
         name: 'Minimum trust score for async review',
       })
     ).toBeVisible()
+    expect(
+      screen.getByRole('spinbutton', {
+        name: 'High-trust async review sample (%)',
+      })
+    ).toHaveValue(100)
     expect(screen.getByText('Groups reviewed first')).toBeVisible()
+  })
+
+  it('saving a changed high-trust async review sample writes it with review mode and group', async () => {
+    settings = {
+      ...settings,
+      'content_safety_setting.review_mode': 'enforce',
+      'content_safety_setting.review_model': 'judge-model',
+    }
+    await renderPolicies('/system-settings/request-policies/filtering')
+    fireEvent.change(
+      await screen.findByRole('spinbutton', {
+        name: 'High-trust async review sample (%)',
+      }),
+      { target: { value: '25' } }
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            'content_safety_setting.review_mode': 'enforce',
+            'content_safety_setting.review_group': 'default',
+            'content_safety_setting.async_sample_percent': '25',
+          },
+        }
+      )
+    )
   })
 
   it('choosing a review mode without a model shows field errors and does not write options', async () => {

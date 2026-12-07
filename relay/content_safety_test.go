@@ -1775,3 +1775,146 @@ func TestContentSafetyHistoryBeyondTheUnitCapGoesUnread(t *testing.T) {
 	assert.Equal(t, 1, logs[0].UnitCount)
 	assert.True(t, contentsafety.SyncForced(context.Background(), userId))
 }
+
+// In enforce mode, AsyncSamplePercent samples only high-trust normal accounts
+// outside probation. Low-trust accounts and accounts in probation always review
+// 100%, and any sampled anomaly that lifts a high-trust account into watch
+// immediately switches its next requests to 100% synchronous review.
+func TestContentSafetyEnforceAsyncSampleAndEscalationToSync(t *testing.T) {
+	previousSecret := common.CryptoSecret
+	common.CryptoSecret = "async-sample-test-secret"
+	t.Cleanup(func() { common.CryptoSecret = previousSecret })
+
+	var nextReply atomic.Value
+	nextReply.Store(safeReply)
+	calls := setupContentSafetyReview(t, func(w http.ResponseWriter, r *http.Request) {
+		reviewerReply(nextReply.Load().(string))(w, r)
+	})
+	cfg := operation_setting.GetContentSafetySetting()
+	cfg.ReviewMode = operation_setting.ContentReviewModeEnforce
+	cfg.SyncAll = false
+	cfg.SyncMinTrustScore = 60
+	cfg.PassLogPercent = 100
+	cfg.AsyncSamplePercent = 100
+	cfg.RiskPointsUnsafe = 40
+	cfg.RiskWatchThreshold = 20
+
+	highTrustUser := nextContentSafetyUser()
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:                highTrustUser,
+		Username:          fmt.Sprintf("ld-tl2-%d", highTrustUser),
+		Status:            common.UserStatusEnabled,
+		Role:              common.RoleCommonUser,
+		Group:             "default",
+		AffCode:           fmt.Sprintf("aff-%d", highTrustUser),
+		LinuxDOId:         fmt.Sprintf("ld-%d", highTrustUser),
+		LinuxDOTrustLevel: 2, // score 80 >= 60
+	}).Error)
+
+	lowTrustUser := nextContentSafetyUser()
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:       lowTrustUser,
+		Username: fmt.Sprintf("custom-%d", lowTrustUser),
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+		Group:    "default",
+		AffCode:  fmt.Sprintf("aff-%d", lowTrustUser),
+		Email:    fmt.Sprintf("u%d@farm-custom.example", lowTrustUser), // score 15 < 60
+	}).Error)
+
+	// Find one in-sample and two out-of-sample prompts for highTrustUser at 50%.
+	var inSample, outOfSample1, outOfSample2 string
+	for i := range 96 {
+		if inSample != "" && outOfSample1 != "" && outOfSample2 != "" {
+			break
+		}
+		text := saltedText(fmt.Sprintf("async-sample-probe-%d", i))
+		c, info := newContentSafetyContext(highTrustUser)
+		require.Nil(t, scanRequestContent(c, info, text))
+		require.Len(t, reviewPlan(c).pending, 1)
+		if contentsafety.SampledForReview(highTrustUser, reviewPlan(c).pending[0].Key, 50) {
+			inSample = cmp.Or(inSample, text)
+		} else if outOfSample1 == "" {
+			outOfSample1 = text
+		} else {
+			outOfSample2 = text
+		}
+	}
+	require.NotEmpty(t, inSample)
+	require.NotEmpty(t, outOfSample1)
+	require.NotEmpty(t, outOfSample2)
+
+	cfg.AsyncSamplePercent = 50
+
+	// 1. High-trust normal account: out-of-sample prompt is skipped in enforce async mode with 0 reviewer calls.
+	c, info := newContentSafetyContext(highTrustUser)
+	require.Nil(t, checkContent(c, info, outOfSample1))
+	assert.Zero(t, calls.Load())
+	assert.False(t, contentsafety.SyncForced(context.Background(), highTrustUser))
+
+	// 2. Low-trust account: NEVER sampled; runs synchronously even with AsyncSamplePercent=50.
+	c, info = newContentSafetyContext(lowTrustUser)
+	require.Nil(t, scanRequestContent(c, info, saltedText("low-trust-prompt")))
+	require.NotNil(t, reviewPlan(c))
+	assert.Equal(t, model.ContentSafetyModeSync, reviewPlan(c).mode)
+	require.Nil(t, EnforceContentSafety(c, info))
+	assert.Equal(t, int32(1), calls.Load())
+	requireContentSafetyDecisions(t, lowTrustUser, model.ContentSafetyDecisionReviewPassed)
+
+	// 3. High-trust account hits an unsafe in-sample prompt asynchronously -> escalates to watch.
+	nextReply.Store(unsafeReply)
+	c, info = newContentSafetyContext(highTrustUser)
+	require.Nil(t, checkContent(c, info, inSample), "async request still proceeds while background review scores it")
+	requireContentSafetyDecisions(t, highTrustUser, model.ContentSafetyDecisionReviewFlagged)
+	assert.Equal(t, int32(2), calls.Load())
+
+	// 4. Next request from highTrustUser — even with out-of-sample text — MUST now run 100% sync and block unsafe text!
+	c, info = newContentSafetyContext(highTrustUser)
+	apiErr := checkContent(c, info, outOfSample2)
+	require.NotNil(t, apiErr, "escalated account switches immediately to 100% sync review without sampling")
+	assert.Equal(t, types.ErrorCodeContentReviewRejected, apiErr.GetErrorCode())
+	assert.Equal(t, int32(3), calls.Load())
+
+	// 5. Account in post-watch probation returns to async, but is NOT dropped by AsyncSamplePercent.
+	probationUser := nextContentSafetyUser()
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:                probationUser,
+		Username:          fmt.Sprintf("probation-%d", probationUser),
+		Status:            common.UserStatusEnabled,
+		Role:              common.RoleCommonUser,
+		Group:             "default",
+		AffCode:           fmt.Sprintf("aff-%d", probationUser),
+		LinuxDOId:         fmt.Sprintf("ld-prob-%d", probationUser),
+		LinuxDOTrustLevel: 3,
+	}).Error)
+	now := common.GetTimestamp()
+	require.NoError(t, model.DB.Create(&model.UserRiskProfile{
+		UserId:         probationUser,
+		Score:          0,
+		ScoreAt:        now,
+		ProbationUntil: now + 3600,
+	}).Error)
+	contentsafety.ForgetRiskState(probationUser)
+
+	// Find a prompt that would be out-of-sample for probationUser at 50%.
+	var probOutOfSample string
+	cfg.AsyncSamplePercent = 100
+	for i := range 64 {
+		text := saltedText(fmt.Sprintf("probation-probe-%d", i))
+		c, info := newContentSafetyContext(probationUser)
+		require.Nil(t, scanRequestContent(c, info, text))
+		if !contentsafety.SampledForReview(probationUser, reviewPlan(c).pending[0].Key, 50) {
+			probOutOfSample = text
+			break
+		}
+	}
+	require.NotEmpty(t, probOutOfSample)
+
+	nextReply.Store(safeReply)
+	cfg.AsyncSamplePercent = 50
+	c, info = newContentSafetyContext(probationUser)
+	require.Nil(t, scanRequestContent(c, info, probOutOfSample))
+	require.NotNil(t, reviewPlan(c), "probation account must not skip async review")
+	assert.Equal(t, model.ContentSafetyModeAsync, reviewPlan(c).mode)
+	assert.Len(t, reviewPlan(c).pending, 1)
+}

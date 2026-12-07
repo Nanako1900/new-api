@@ -475,6 +475,25 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 				health, err = GetPromoterHealthMetrics(inviter.Id)
 				require.NoError(t, err)
 				assert.Zero(t, health.ClaimSuspendedAt)
+
+				// IncludeAllUsers lists accounts without user_risk_profiles rows (e.g. freshly registered users)
+				// alongside profiled accounts and preserves trust_tier filtering across all 3 dialects.
+				allRows, allTotal, err := ListUserRiskProfiles(UserRiskProfileFilter{IncludeAllUsers: true}, thresholds, now, 0, 100, common.RoleRootUser)
+				require.NoError(t, err)
+				assert.GreaterOrEqual(t, allTotal, int64(14))
+				assert.Contains(t, func() []int {
+					ids := make([]int, len(allRows))
+					for i, r := range allRows {
+						ids[i] = r.UserId
+					}
+					return ids
+				}(), dupUser.Id, "IncludeAllUsers includes accounts with zero risk events")
+
+				t3All, t3Total, err := ListUserRiskProfiles(UserRiskProfileFilter{IncludeAllUsers: true, TrustTier: TrustTierT3}, thresholds, now, 0, 100, common.RoleRootUser)
+				require.NoError(t, err)
+				assert.GreaterOrEqual(t, t3Total, int64(2))
+				assert.NotEmpty(t, t3All)
+				assert.Equal(t, []TrustScoreFactor{{Code: TrustSignalStandardEmail, Delta: 40}, {Code: TrustSignalDuplicateIdentity, Delta: -25}}, snap.Breakdown)
 			})
 		})
 	}

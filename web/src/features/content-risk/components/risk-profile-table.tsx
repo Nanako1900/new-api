@@ -21,35 +21,100 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
+import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useAuditForbiddenRedirect } from '@/features/content-safety-logs/hooks/use-audit-forbidden-redirect'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { useRiskProfiles } from '../api'
 import { RISK_PROFILE_PAGE_SIZE } from '../constants'
 import type {
+  RiskPolicySummary,
   RiskProfile,
   RiskProfileAction,
   RiskProfileFilters,
+  RiskScope,
   RiskView,
 } from '../types'
 import { RiskProfileActionDialog } from './risk-profile-action-dialog'
 import { useRiskProfileColumns } from './risk-profile-columns'
+import { RiskProfileDecisionDialog } from './risk-profile-decision-dialog'
 import { RiskProfileFilterBar } from './risk-profile-filter-bar'
 
 const route = getRouteApi('/_authenticated/usage-logs/content-risk')
 const EMPTY_PROFILES: RiskProfile[] = []
+
+function PolicySummaryStrip(props: { policy: RiskPolicySummary }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const policy = props.policy
+
+  let modeLabel = t('Off')
+  let modeVariant: 'neutral' | 'warning' | 'success' = 'neutral'
+  if (policy.review_mode === 'enforce') {
+    modeLabel = t('Enforce')
+    modeVariant = 'success'
+  } else if (policy.review_mode === 'shadow') {
+    modeLabel = t('Shadow')
+    modeVariant = 'warning'
+  }
+
+  return (
+    <div className='border-border bg-muted/30 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border px-3 py-2 text-xs'>
+      <div className='flex items-center gap-1.5'>
+        <span className='text-muted-foreground'>{t('Review mode')}:</span>
+        <StatusBadge label={modeLabel} variant={modeVariant} copyable={false} />
+      </div>
+      {policy.review_mode === 'enforce' && (
+        <>
+          <span className='text-muted-foreground'>
+            {t('Forced sync below trust score {{score}}', {
+              score: formatNumber(policy.sync_min_trust_score, locale),
+            })}
+          </span>
+          <span className='text-muted-foreground'>
+            {t('High-trust async sample: {{percent}}%', {
+              percent: formatNumber(policy.async_sample_percent, locale),
+            })}
+          </span>
+        </>
+      )}
+      {policy.review_mode === 'shadow' && (
+        <span className='text-muted-foreground'>
+          {t('Shadow sample: {{percent}}%', {
+            percent: formatNumber(policy.review_sample_percent, locale),
+          })}
+        </span>
+      )}
+      <span className='text-muted-foreground'>
+        {t(
+          'Thresholds: Watch ≥ {{watch}} (exit ≤ {{exit}}) · Restrict ≥ {{restrict}} · Block ≥ {{block}}',
+          {
+            watch: formatNumber(policy.watch_threshold, locale),
+            exit: formatNumber(policy.watch_exit_threshold, locale),
+            restrict: formatNumber(policy.restrict_threshold, locale),
+            block: formatNumber(policy.block_threshold, locale),
+          }
+        )}
+      </span>
+    </div>
+  )
+}
 
 export function RiskProfileTable() {
   const { t } = useTranslation()
   // The URL holds every filter, so a link can open the page filtered.
   const search = route.useSearch()
   const navigate = route.useNavigate()
+  const scope: RiskScope = search.scope ?? 'risk_only'
   const filters: RiskProfileFilters = {
     p: search.page ?? 1,
     page_size: search.pageSize ?? RISK_PROFILE_PAGE_SIZE,
     view: search.view ?? 'enforce',
+    scope: scope === 'all' ? 'all' : undefined,
     level: search.level,
     trusted: search.trusted,
     trust_tier: search.trust_tier,
@@ -59,7 +124,8 @@ export function RiskProfileTable() {
   const query = useRiskProfiles(filters)
   useAuditForbiddenRedirect(query.error)
   const [pending, setPending] = useState<RiskProfileAction | null>(null)
-  const columns = useRiskProfileColumns(filters.view, setPending)
+  const [inspected, setInspected] = useState<RiskProfile | null>(null)
+  const columns = useRiskProfileColumns(filters.view, setPending, setInspected)
   const { table } = useDataTable({
     columns,
     data: query.isError
@@ -88,6 +154,7 @@ export function RiskProfileTable() {
   })
   const updateSearch = (patch: {
     view?: RiskView
+    scope?: RiskScope
     level?: RiskProfileFilters['level']
     trusted?: boolean
     trust_tier?: number
@@ -124,23 +191,50 @@ export function RiskProfileTable() {
                       'Scores that act while AI review is enforcing. Trusted accounts are never held back.'
                     )}
               </p>
-              <ToggleGroup
-                value={[filters.view]}
-                onValueChange={(value) => {
-                  if (value[0] === 'enforce' || value[0] === 'shadow') {
-                    updateSearch({ view: value[0] })
-                  }
-                }}
-                aria-label={t('Score view')}
-                variant='outline'
-                size='sm'
-              >
-                <ToggleGroupItem value='enforce'>
-                  {t('Enforce')}
-                </ToggleGroupItem>
-                <ToggleGroupItem value='shadow'>{t('Shadow')}</ToggleGroupItem>
-              </ToggleGroup>
+              <div className='flex flex-wrap items-center gap-2'>
+                <ToggleGroup
+                  value={[scope]}
+                  onValueChange={(value) => {
+                    if (value[0] === 'risk_only' || value[0] === 'all') {
+                      updateSearch({
+                        scope: value[0] === 'all' ? 'all' : undefined,
+                      })
+                    }
+                  }}
+                  aria-label={t('Account scope')}
+                  variant='outline'
+                  size='sm'
+                >
+                  <ToggleGroupItem value='risk_only'>
+                    {t('Risk records')}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value='all'>
+                    {t('All accounts')}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                <ToggleGroup
+                  value={[filters.view]}
+                  onValueChange={(value) => {
+                    if (value[0] === 'enforce' || value[0] === 'shadow') {
+                      updateSearch({ view: value[0] })
+                    }
+                  }}
+                  aria-label={t('Score view')}
+                  variant='outline'
+                  size='sm'
+                >
+                  <ToggleGroupItem value='enforce'>
+                    {t('Enforce')}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value='shadow'>
+                    {t('Shadow')}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
             </div>
+            {query.data?.policy && (
+              <PolicySummaryStrip policy={query.data.policy} />
+            )}
             <RiskProfileFilterBar
               table={table}
               filters={filters}
@@ -151,6 +245,7 @@ export function RiskProfileTable() {
                 void navigate({
                   search: {
                     view: search.view,
+                    scope: search.scope,
                     pageSize: search.pageSize,
                   },
                 })
@@ -176,6 +271,11 @@ export function RiskProfileTable() {
       <RiskProfileActionDialog
         pending={pending}
         onClose={() => setPending(null)}
+      />
+      <RiskProfileDecisionDialog
+        profile={inspected}
+        policy={query.data?.policy}
+        onClose={() => setInspected(null)}
       />
     </div>
   )

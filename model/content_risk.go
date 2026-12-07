@@ -538,15 +538,18 @@ func GetUserRiskProfile(userId int) (UserRiskProfile, error) {
 }
 
 // UserRiskProfileFilter selects risk profiles. Level is one of the risk
-// levels or empty; TrustTier (1..3) filters by effective trust tier; Shadow
-// filters and orders by the shadow score.
+// levels or empty; TrustTier (1..3) filters by effective trust tier;
+// IncludeAllUsers includes accounts without a stored user_risk_profiles row
+// (synthesizing zero profiles) so administrators can inspect every account's
+// live review path; Shadow filters and orders by the shadow score.
 type UserRiskProfileFilter struct {
-	Level     string
-	Trusted   *bool
-	UserId    int
-	Username  string
-	Shadow    bool
-	TrustTier int
+	Level           string
+	Trusted         *bool
+	UserId          int
+	Username        string
+	Shadow          bool
+	TrustTier       int
+	IncludeAllUsers bool
 }
 
 // UserRiskProfileRow is a risk profile with the account's name.
@@ -562,43 +565,89 @@ type UserRiskProfileRow struct {
 func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThresholds, now int64, start, limit, viewerRole int) ([]UserRiskProfileRow, int64, error) {
 	start = max(start, 0)
 	limit = min(max(limit, 1), 100)
-	accounts := DB.Model(&User{}).Select("id")
-	if viewerRole < common.RoleRootUser {
-		accounts = accounts.Where("role < ?", common.RoleRootUser)
-	}
-	if filter.Username != "" {
-		accounts = accounts.Where("username LIKE ?", "%"+filter.Username+"%")
-	}
-	query := DB.Model(&UserRiskProfile{}).Where("user_id IN (?)", accounts)
-	if filter.UserId > 0 {
-		query = query.Where("user_id = ?", filter.UserId)
-	}
-	if filter.Trusted != nil {
-		query = query.Where("trusted = ?", *filter.Trusted)
-	}
-	// Apply dialect-safe necessary SQL pre-filters before exact level scoring.
-	if filter.Shadow {
-		switch filter.Level {
-		case RiskLevelBlocked:
-			query = query.Where("(shadow_zero_tolerance_at > 0 OR shadow_score >= ?)", thresholds.Block)
-		case RiskLevelRestrict:
-			query = query.Where("shadow_zero_tolerance_at <= 0").Where("shadow_score >= ?", thresholds.Restrict)
-		case RiskLevelWatch:
-			query = query.Where("shadow_zero_tolerance_at <= 0").Where("shadow_score >= ?", thresholds.Watch)
+	var candidates []UserRiskProfile
+	var preloadedUsers map[int]User
+	if filter.IncludeAllUsers {
+		userQuery := DB.Model(&User{}).Select("id", "username", "group", "role", "status", "email", "register_ip", "created_at", "linux_do_id", "linux_do_trust_level", "github_id", "discord_id", "oidc_id", "wechat_id")
+		if viewerRole < common.RoleRootUser {
+			userQuery = userQuery.Where("role < ?", common.RoleRootUser)
+		}
+		if filter.UserId > 0 {
+			userQuery = userQuery.Where("id = ?", filter.UserId)
+		}
+		if filter.Username != "" {
+			userQuery = userQuery.Where("username LIKE ?", "%"+filter.Username+"%")
+		}
+		var users []User
+		if err := userQuery.Find(&users).Error; err != nil {
+			return nil, 0, err
+		}
+		if len(users) == 0 {
+			return []UserRiskProfileRow{}, 0, nil
+		}
+		userIDs := make([]int, len(users))
+		preloadedUsers = make(map[int]User, len(users))
+		for i, u := range users {
+			userIDs[i] = u.Id
+			preloadedUsers[u.Id] = u
+		}
+		var stored []UserRiskProfile
+		if err := DB.Where("user_id IN ?", userIDs).Find(&stored).Error; err != nil {
+			return nil, 0, err
+		}
+		profileByUserID := make(map[int]UserRiskProfile, len(stored))
+		for _, p := range stored {
+			profileByUserID[p.UserId] = p
+		}
+		candidates = make([]UserRiskProfile, 0, len(users))
+		for _, u := range users {
+			profile, ok := profileByUserID[u.Id]
+			if !ok {
+				profile = UserRiskProfile{UserId: u.Id, Rank: riskRankFloor, ShadowRank: riskRankFloor}
+			}
+			if filter.Trusted != nil && profile.Trusted != *filter.Trusted {
+				continue
+			}
+			candidates = append(candidates, profile)
 		}
 	} else {
-		switch filter.Level {
-		case RiskLevelBlocked:
-			query = query.Where("blocked = ?", true)
-		case RiskLevelRestrict:
-			query = query.Where("(blocked = ? OR blocked IS NULL)", false).Where("score >= ?", thresholds.Restrict)
-		case RiskLevelWatch:
-			query = query.Where("(blocked = ? OR blocked IS NULL)", false).Where("(score >= ? OR watch_active = ?)", thresholds.EffectiveWatchExit(), true)
+		accounts := DB.Model(&User{}).Select("id")
+		if viewerRole < common.RoleRootUser {
+			accounts = accounts.Where("role < ?", common.RoleRootUser)
 		}
-	}
-	var candidates []UserRiskProfile
-	if err := query.Find(&candidates).Error; err != nil {
-		return nil, 0, err
+		if filter.Username != "" {
+			accounts = accounts.Where("username LIKE ?", "%"+filter.Username+"%")
+		}
+		query := DB.Model(&UserRiskProfile{}).Where("user_id IN (?)", accounts)
+		if filter.UserId > 0 {
+			query = query.Where("user_id = ?", filter.UserId)
+		}
+		if filter.Trusted != nil {
+			query = query.Where("trusted = ?", *filter.Trusted)
+		}
+		// Apply dialect-safe necessary SQL pre-filters before exact level scoring.
+		if filter.Shadow {
+			switch filter.Level {
+			case RiskLevelBlocked:
+				query = query.Where("(shadow_zero_tolerance_at > 0 OR shadow_score >= ?)", thresholds.Block)
+			case RiskLevelRestrict:
+				query = query.Where("shadow_zero_tolerance_at <= 0").Where("shadow_score >= ?", thresholds.Restrict)
+			case RiskLevelWatch:
+				query = query.Where("shadow_zero_tolerance_at <= 0").Where("shadow_score >= ?", thresholds.Watch)
+			}
+		} else {
+			switch filter.Level {
+			case RiskLevelBlocked:
+				query = query.Where("blocked = ?", true)
+			case RiskLevelRestrict:
+				query = query.Where("(blocked = ? OR blocked IS NULL)", false).Where("score >= ?", thresholds.Restrict)
+			case RiskLevelWatch:
+				query = query.Where("(blocked = ? OR blocked IS NULL)", false).Where("(score >= ? OR watch_active = ?)", thresholds.EffectiveWatchExit(), true)
+			}
+		}
+		if err := query.Find(&candidates).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 	type scoredProfile struct {
 		profile UserRiskProfile
@@ -607,8 +656,8 @@ func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThreshold
 		score   float64
 	}
 	matched := make([]scoredProfile, 0, len(candidates))
-	var tierUsers map[int]User
-	if filter.TrustTier >= TrustTierT1 && filter.TrustTier <= TrustTierT3 && len(candidates) > 0 {
+	tierUsers := preloadedUsers
+	if filter.TrustTier >= TrustTierT1 && filter.TrustTier <= TrustTierT3 && len(candidates) > 0 && tierUsers == nil {
 		candIDs := make([]int, len(candidates))
 		for i, profile := range candidates {
 			candIDs[i] = profile.UserId
@@ -658,6 +707,9 @@ func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThreshold
 		if c := cmp.Compare(b.score, a.score); c != 0 {
 			return c
 		}
+		if filter.IncludeAllUsers {
+			return cmp.Compare(b.profile.UserId, a.profile.UserId)
+		}
 		return cmp.Compare(a.profile.UserId, b.profile.UserId)
 	})
 	total := int64(len(matched))
@@ -665,17 +717,23 @@ func ListUserRiskProfiles(filter UserRiskProfileFilter, thresholds RiskThreshold
 		return []UserRiskProfileRow{}, total, nil
 	}
 	page := matched[start:min(start+limit, len(matched))]
-	ids := make([]int, len(page))
-	for i, item := range page {
-		ids[i] = item.profile.UserId
-	}
-	var users []User
-	if err := DB.Select("id", "username").Where("id IN ?", ids).Find(&users).Error; err != nil {
-		return nil, 0, err
-	}
-	usernames := make(map[int]string, len(users))
-	for _, user := range users {
-		usernames[user.Id] = user.Username
+	usernames := make(map[int]string, len(page))
+	if preloadedUsers != nil {
+		for _, item := range page {
+			usernames[item.profile.UserId] = preloadedUsers[item.profile.UserId].Username
+		}
+	} else {
+		ids := make([]int, len(page))
+		for i, item := range page {
+			ids[i] = item.profile.UserId
+		}
+		var users []User
+		if err := DB.Select("id", "username").Where("id IN ?", ids).Find(&users).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, user := range users {
+			usernames[user.Id] = user.Username
+		}
 	}
 	rows := make([]UserRiskProfileRow, len(page))
 	for i, item := range page {

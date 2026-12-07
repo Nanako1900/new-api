@@ -43,7 +43,7 @@ import { Route as ContentRiskRoute } from '@/routes/_authenticated/usage-logs/co
 import { useAuthStore } from '@/stores/auth-store'
 
 import { RiskProfileTable } from '../components/risk-profile-table'
-import type { RiskProfile } from '../types'
+import type { RiskPolicySummary, RiskProfile } from '../types'
 
 const LIST_URL = '/api/content_safety/risk_profiles'
 
@@ -65,11 +65,17 @@ const watched: RiskProfile = {
   updated_at: 1795000000,
 }
 
-function mockProfiles(items: RiskProfile[]) {
+function mockProfiles(items: RiskProfile[], policy?: RiskPolicySummary) {
   return vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
-      data: { items, total: items.length, page: 1, page_size: 20 },
+      data: {
+        items,
+        total: items.length,
+        page: 1,
+        page_size: 20,
+        ...(policy ? { policy } : {}),
+      },
     },
   })
 }
@@ -220,6 +226,116 @@ describe('risk profile list', () => {
       })
     )
     expect(router.state.location.search).toMatchObject({ trust_tier: 1 })
+  })
+
+  it('shows policy summary strip, supports all-accounts scope, and opens per-account decision trace dialog', async () => {
+    const policy: RiskPolicySummary = {
+      review_mode: 'enforce',
+      review_sample_percent: 100,
+      async_sample_percent: 25,
+      sync_all: false,
+      sync_min_trust_score: 60,
+      watch_threshold: 20,
+      watch_exit_threshold: 10,
+      watch_lock_hours: 24,
+      probation_hours: 48,
+      restrict_threshold: 50,
+      restrict_rpm: 10,
+      block_threshold: 100,
+    }
+    const get = mockProfiles(
+      [
+        {
+          ...watched,
+          user_id: 21,
+          username: 'low_trust_new',
+          user_group: 'default',
+          level: 'normal',
+          score: 0,
+          trust_score: 20,
+          base_trust_tier: 1,
+          trust_tier: 1,
+          trust_signals: ['standard_email', 'subnet_cluster'],
+          trust_breakdown: [
+            { code: 'standard_email', delta: 40 },
+            { code: 'subnet_cluster', delta: -20 },
+          ],
+          forced_sync: true,
+          forced_sync_reason: 'low_trust_score',
+          review_path: 'sync_low_trust',
+          review_sample_percent: 100,
+          decision_steps: [
+            { id: 'global_mode', status: 'pass' },
+            { id: 'admin_trusted', status: 'pass' },
+            { id: 'blocked_gate', status: 'pass' },
+            { id: 'risk_escalation', status: 'pass' },
+            { id: 'low_trust_gate', status: 'hit' },
+            { id: 'sync_policy_gate', status: 'skip' },
+            { id: 'async_path', status: 'skip' },
+          ],
+        },
+        {
+          ...watched,
+          user_id: 22,
+          username: 'linuxdo_tl2',
+          user_group: 'default',
+          level: 'normal',
+          score: 0,
+          trust_score: 80,
+          base_trust_tier: 3,
+          trust_tier: 3,
+          trust_signals: ['linuxdo_tl2'],
+          trust_breakdown: [{ code: 'linuxdo_tl2', delta: 80 }],
+          forced_sync: false,
+          review_path: 'async_sampled',
+          review_sample_percent: 25,
+          decision_steps: [
+            { id: 'global_mode', status: 'pass' },
+            { id: 'admin_trusted', status: 'pass' },
+            { id: 'blocked_gate', status: 'pass' },
+            { id: 'risk_escalation', status: 'pass' },
+            { id: 'low_trust_gate', status: 'pass' },
+            { id: 'sync_policy_gate', status: 'pass' },
+            { id: 'async_path', status: 'hit' },
+          ],
+        },
+      ],
+      policy
+    )
+
+    const router = await renderRiskPage()
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText('Forced sync below trust score 60')
+    ).toBeVisible()
+    expect(screen.getByText('High-trust async sample: 25%')).toBeVisible()
+
+    const lowRow = screen.getByRole('row', { name: /low_trust_new/ })
+    expect(within(lowRow).getByText('Sync · Low trust')).toBeVisible()
+    const highRow = screen.getByRole('row', { name: /linuxdo_tl2/ })
+    expect(within(highRow).getByText('Async · Sampled')).toBeVisible()
+    expect(within(highRow).getByText('25%')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'All accounts' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith(LIST_URL, {
+        params: { p: 1, page_size: 20, view: 'enforce', scope: 'all' },
+      })
+    )
+    expect(router.state.location.search).toMatchObject({ scope: 'all' })
+
+    await user.click(
+      within(lowRow).getByRole('button', { name: 'Inspect decision' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Account risk decision')).toBeVisible()
+    expect(within(dialog).getByText('+40')).toBeVisible()
+    expect(within(dialog).getByText('-20')).toBeVisible()
+    expect(
+      within(dialog).getByText('5. Registration trust score threshold')
+    ).toBeVisible()
+    expect(within(dialog).getByText('Matched')).toBeVisible()
   })
 
   it('a blocked account shows its stored block reason in words', async () => {

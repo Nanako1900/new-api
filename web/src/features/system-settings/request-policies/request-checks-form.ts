@@ -50,6 +50,7 @@ export const CONTENT_SAFETY_INT_LIMITS = {
   async_queue_size: { min: 10, max: 100000 },
   async_rate_per_minute: { min: 1, max: 10000 },
   review_sample_percent: { min: 1, max: 100 },
+  async_sample_percent: { min: 1, max: 100 },
   review_budget_per_minute: { min: 0, max: 100000 },
   pass_log_percent: { min: 0, max: 100 },
   sync_min_trust_score: { min: 0, max: 100 },
@@ -124,6 +125,7 @@ export function createRequestChecksSchema(
         async_queue_size: integerWithin('async_queue_size'),
         async_rate_per_minute: integerWithin('async_rate_per_minute'),
         review_sample_percent: integerWithin('review_sample_percent'),
+        async_sample_percent: integerWithin('async_sample_percent'),
         review_budget_per_minute: integerWithin('review_budget_per_minute'),
         pass_log_percent: integerWithin('pass_log_percent'),
         sync_all: z.boolean(),
@@ -196,6 +198,8 @@ export function requestChecksFormValues(
         settings['content_safety_setting.async_rate_per_minute'],
       review_sample_percent:
         settings['content_safety_setting.review_sample_percent'],
+      async_sample_percent:
+        settings['content_safety_setting.async_sample_percent'],
       review_budget_per_minute:
         settings['content_safety_setting.review_budget_per_minute'],
       pass_log_percent: settings['content_safety_setting.pass_log_percent'],

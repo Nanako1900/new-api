@@ -47,8 +47,13 @@ type ContentSafetySetting struct {
 	AsyncRatePerMinute       int    `json:"async_rate_per_minute"`
 	PassLogPercent           int    `json:"pass_log_percent"`
 	// ReviewSamplePercent is the share of new text a shadow review always
-	// reads; enforced reviews read all of it (see contentsafety.SampledForReview).
+	// reads (see contentsafety.SampledForReview).
 	ReviewSamplePercent int `json:"review_sample_percent"`
+	// AsyncSamplePercent is the share of new text sampled in the background
+	// for high-trust normal accounts in enforce mode. Low-trust, watched,
+	// restricted, sync_all/sync_groups, and probation accounts always review
+	// 100% of new text.
+	AsyncSamplePercent int `json:"async_sample_percent"`
 	// ReviewBudgetPerMinute, when above 0, has shadow reviews read the text
 	// out of the sample too while the minute's budget of pieces lasts: all
 	// of it off-peak, the sample and the budget at peak.
@@ -115,6 +120,7 @@ var contentSafetySetting = ContentSafetySetting{
 	AsyncRatePerMinute:       300,
 	PassLogPercent:           10,
 	ReviewSamplePercent:      100,
+	AsyncSamplePercent:       100,
 	SyncMinTrustScore:        60,
 	CacheTTLSeconds:          86400,
 	LogRetentionDays:         30,
@@ -156,6 +162,7 @@ var contentSafetyIntOptions = []contentSafetyIntOption{
 	{"async_rate_per_minute", 1, 10000, func(s *ContentSafetySetting) *int { return &s.AsyncRatePerMinute }},
 	{"pass_log_percent", 0, 100, func(s *ContentSafetySetting) *int { return &s.PassLogPercent }},
 	{"review_sample_percent", 1, 100, func(s *ContentSafetySetting) *int { return &s.ReviewSamplePercent }},
+	{"async_sample_percent", 1, 100, func(s *ContentSafetySetting) *int { return &s.AsyncSamplePercent }},
 	{"review_budget_per_minute", 0, 100000, func(s *ContentSafetySetting) *int { return &s.ReviewBudgetPerMinute }},
 	{"sync_min_trust_score", 0, 100, func(s *ContentSafetySetting) *int { return &s.SyncMinTrustScore }},
 	{"cache_ttl_seconds", 0, 604800, func(s *ContentSafetySetting) *int { return &s.CacheTTLSeconds }},

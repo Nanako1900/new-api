@@ -34,6 +34,7 @@ const contentRiskSearchSchema = z.object({
   page: z.number().int().positive().optional().catch(undefined),
   pageSize: z.number().int().positive().optional().catch(undefined),
   view: z.enum(['enforce', 'shadow']).optional().catch(undefined),
+  scope: z.enum(['risk_only', 'all']).optional().catch(undefined),
   level: z
     .enum(['normal', 'watch', 'restrict', 'blocked'])
     .optional()

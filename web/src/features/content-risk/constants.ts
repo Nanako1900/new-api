@@ -73,3 +73,27 @@ export const TRUST_SIGNAL_LABEL_KEYS: Record<string, string> = {
   subnet_cluster: 'Subnet cluster',
   content_risk_active: 'Active content risk',
 }
+
+export const REVIEW_PATH_PRESENTATION: Record<string, RiskLevelPresentation> = {
+  off: { labelKey: 'Review off', variant: 'neutral' },
+  shadow: { labelKey: 'Shadow sampling', variant: 'neutral' },
+  blocked: { labelKey: 'Blocked', variant: 'danger' },
+  trusted_async: { labelKey: 'Trusted (background)', variant: 'info' },
+  sync_restrict: { labelKey: 'Sync · Restricted', variant: 'danger' },
+  sync_watch: { labelKey: 'Sync · Watched', variant: 'warning' },
+  sync_low_trust: { labelKey: 'Sync · Low trust', variant: 'warning' },
+  sync_policy: { labelKey: 'Sync · Policy', variant: 'warning' },
+  async_probation: { labelKey: 'Async · Probation', variant: 'info' },
+  async_sampled: { labelKey: 'Async · Sampled', variant: 'success' },
+  async_full: { labelKey: 'Async · Full', variant: 'success' },
+}
+
+export const DECISION_STEP_LABEL_KEYS: Record<string, string> = {
+  global_mode: 'Global review mode',
+  admin_trusted: 'Admin trusted override',
+  blocked_gate: 'Content risk block gate',
+  risk_escalation: 'Runtime risk escalation (watch / restrict)',
+  low_trust_gate: 'Registration trust score threshold',
+  sync_policy_gate: 'Forced sync policy (all / group / queue)',
+  async_path: 'Default high-trust async review',
+}

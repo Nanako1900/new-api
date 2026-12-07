@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { TimestampCell } from '@/components/activity-time-cell'
 import { DataTableRowActionMenu } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import {
   RISK_CATEGORIES,
@@ -34,6 +35,7 @@ import { formatNumber } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 
 import {
+  REVIEW_PATH_PRESENTATION,
   RISK_LEVEL_PRESENTATION,
   RISK_LEVELS,
   TRUST_SIGNAL_LABEL_KEYS,
@@ -90,7 +92,8 @@ function blockedReasonText(t: TFunction, reason: string): string {
 
 export function useRiskProfileColumns(
   view: RiskView,
-  onAction: (action: RiskProfileAction) => void
+  onAction: (action: RiskProfileAction) => void,
+  onInspect: (profile: RiskProfile) => void
 ): ColumnDef<RiskProfile>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -111,6 +114,50 @@ export function useRiskProfileColumns(
           </div>
         ),
         meta: { label: t('Account'), mobileTitle: true },
+      },
+      {
+        id: 'review_path',
+        header: t('Review path'),
+        size: 190,
+        cell: ({ row }) => {
+          const profile = row.original
+          if (!profile.review_path) {
+            return '—'
+          }
+          const presentation = REVIEW_PATH_PRESENTATION[
+            profile.review_path
+          ] ?? {
+            labelKey: profile.review_path,
+            variant: 'neutral' as const,
+          }
+          const sample = profile.review_sample_percent
+          return (
+            <div className='space-y-1'>
+              <div className='flex flex-wrap items-center gap-1'>
+                <StatusBadge
+                  label={t(presentation.labelKey)}
+                  variant={presentation.variant}
+                  copyable={false}
+                />
+                {sample !== undefined && sample > 0 && sample < 100 && (
+                  <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                    {formatNumber(sample, locale)}%
+                  </span>
+                )}
+              </div>
+              <Button
+                type='button'
+                variant='link'
+                size='sm'
+                className='h-auto p-0 text-xs'
+                onClick={() => onInspect(profile)}
+              >
+                {t('Inspect decision')}
+              </Button>
+            </div>
+          )
+        },
+        meta: { label: t('Review path') },
       },
       {
         id: 'level',
@@ -332,6 +379,9 @@ export function useRiskProfileColumns(
         enableHiding: false,
         cell: ({ row }) => (
           <DataTableRowActionMenu ariaLabel={t('Open menu')} modal={false}>
+            <DropdownMenuItem onClick={() => onInspect(row.original)}>
+              {t('Inspect decision')}
+            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => onAction({ kind: 'reset', profile: row.original })}
             >
@@ -352,6 +402,6 @@ export function useRiskProfileColumns(
         meta: { label: t('Actions') },
       },
     ],
-    [locale, onAction, shadow, t]
+    [locale, onAction, onInspect, shadow, t]
   )
 }
