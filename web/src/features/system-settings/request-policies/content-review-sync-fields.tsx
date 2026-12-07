@@ -88,6 +88,13 @@ export function ContentReviewSyncFields() {
           'Accounts with a registration trust score below this value are reviewed synchronously before the request goes upstream. Set to 0 to turn it off.'
         )}
       />
+      <ReviewNumberField
+        name='async_sample_percent'
+        label={t('High-trust async review sample (%)')}
+        description={t(
+          'Percentage of new text sampled in the background for high-trust normal accounts. Low-trust, watched, restricted, and probation accounts are always reviewed at 100%.'
+        )}
+      />
       <FormField
         control={form.control}
         name='content_safety_setting.sync_groups'

@@ -12,39 +12,167 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// contentRiskProfileItem is one account's content risk and unified identity
-// trust score as administrators see it.
-type contentRiskProfileItem struct {
-	UserId                 int      `json:"user_id"`
-	Username               string   `json:"username"`
-	Score                  float64  `json:"score"`
-	Level                  string   `json:"level"`
-	ShadowScore            float64  `json:"shadow_score"`
-	ShadowLevel            string   `json:"shadow_level"`
-	WouldBlock             bool     `json:"would_block"`
-	Blocked                bool     `json:"blocked"`
-	BlockedAt              int64    `json:"blocked_at"`
-	BlockedReason          string   `json:"blocked_reason"`
-	Trusted                bool     `json:"trusted"`
-	UnsafeCount            int      `json:"unsafe_count"`
-	ControversialCount     int      `json:"controversial_count"`
-	LastEventAt            int64    `json:"last_event_at"`
-	UpdatedAt              int64    `json:"updated_at"`
-	WatchActive            bool     `json:"watch_active"`
-	WatchLockedUntil       int64    `json:"watch_locked_until"`
-	ProbationUntil         int64    `json:"probation_until"`
-	InProbation            bool     `json:"in_probation"`
-	EscalationCount        int      `json:"escalation_count"`
-	EffectiveHalfLifeHours float64  `json:"effective_half_life_hours"`
-	EstimatedNormalAt      int64    `json:"estimated_normal_at"`
-	TrustScore             int      `json:"trust_score"`
-	TrustTier              int      `json:"trust_tier"`
-	TrustSignals           []string `json:"trust_signals"`
-	ForcedSync             bool     `json:"forced_sync"`
-	ForcedSyncReason       string   `json:"forced_sync_reason"`
+// contentRiskDecisionStep records one gate evaluated for an account in order.
+type contentRiskDecisionStep struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
 }
 
-func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, trustSnap model.UserTrustSnapshot, now int64, cfg operation_setting.ContentSafetySetting, thresholds model.RiskThresholds) contentRiskProfileItem {
+// contentRiskPolicySummary surfaces the active non-secret review & risk
+// thresholds alongside risk profile queries so audit viewers can read the exact
+// rules governing every account without requiring system_settings:read.
+type contentRiskPolicySummary struct {
+	ReviewMode          string `json:"review_mode"`
+	ReviewSamplePercent int    `json:"review_sample_percent"`
+	AsyncSamplePercent  int    `json:"async_sample_percent"`
+	SyncAll             bool   `json:"sync_all"`
+	SyncMinTrustScore   int    `json:"sync_min_trust_score"`
+	WatchThreshold      int    `json:"watch_threshold"`
+	WatchExitThreshold  int    `json:"watch_exit_threshold"`
+	WatchLockHours      int    `json:"watch_lock_hours"`
+	ProbationHours      int    `json:"probation_hours"`
+	RestrictThreshold   int    `json:"restrict_threshold"`
+	RestrictRPM         int    `json:"restrict_rpm"`
+	BlockThreshold      int    `json:"block_threshold"`
+}
+
+type contentRiskProfilePageResponse struct {
+	Items    []contentRiskProfileItem `json:"items"`
+	Total    int                      `json:"total"`
+	Page     int                      `json:"page"`
+	PageSize int                      `json:"page_size"`
+	Policy   contentRiskPolicySummary `json:"policy"`
+}
+
+// contentRiskProfileItem is one account's content risk, unified identity trust
+// score, and live review decision path as administrators see it.
+type contentRiskProfileItem struct {
+	UserId                 int                       `json:"user_id"`
+	Username               string                    `json:"username"`
+	UserGroup              string                    `json:"user_group"`
+	Score                  float64                   `json:"score"`
+	Level                  string                    `json:"level"`
+	ShadowScore            float64                   `json:"shadow_score"`
+	ShadowLevel            string                    `json:"shadow_level"`
+	WouldBlock             bool                      `json:"would_block"`
+	Blocked                bool                      `json:"blocked"`
+	BlockedAt              int64                     `json:"blocked_at"`
+	BlockedReason          string                    `json:"blocked_reason"`
+	Trusted                bool                      `json:"trusted"`
+	UnsafeCount            int                       `json:"unsafe_count"`
+	ControversialCount     int                       `json:"controversial_count"`
+	LastEventAt            int64                     `json:"last_event_at"`
+	UpdatedAt              int64                     `json:"updated_at"`
+	WatchActive            bool                      `json:"watch_active"`
+	WatchLockedUntil       int64                     `json:"watch_locked_until"`
+	ProbationUntil         int64                     `json:"probation_until"`
+	InProbation            bool                      `json:"in_probation"`
+	EscalationCount        int                       `json:"escalation_count"`
+	EffectiveHalfLifeHours float64                   `json:"effective_half_life_hours"`
+	EstimatedNormalAt      int64                     `json:"estimated_normal_at"`
+	TrustScore             int                       `json:"trust_score"`
+	BaseTrustTier          int                       `json:"base_trust_tier"`
+	TrustTier              int                       `json:"trust_tier"`
+	TrustSignals           []string                  `json:"trust_signals"`
+	TrustBreakdown         []model.TrustScoreFactor  `json:"trust_breakdown"`
+	ForcedSync             bool                      `json:"forced_sync"`
+	ForcedSyncReason       string                    `json:"forced_sync_reason"`
+	SyncForcedByQueue      bool                      `json:"sync_forced_by_queue"`
+	ReviewPath             string                    `json:"review_path"`
+	ReviewSamplePercent    int                       `json:"review_sample_percent"`
+	DecisionSteps          []contentRiskDecisionStep `json:"decision_steps"`
+}
+
+func newContentRiskPolicySummary(cfg operation_setting.ContentSafetySetting) contentRiskPolicySummary {
+	return contentRiskPolicySummary{
+		ReviewMode:          cfg.ReviewMode,
+		ReviewSamplePercent: cfg.ReviewSamplePercent,
+		AsyncSamplePercent:  cfg.AsyncSamplePercent,
+		SyncAll:             cfg.SyncAll,
+		SyncMinTrustScore:   cfg.SyncMinTrustScore,
+		WatchThreshold:      cfg.RiskWatchThreshold,
+		WatchExitThreshold:  cfg.RiskWatchExitThreshold,
+		WatchLockHours:      cfg.RiskWatchLockHours,
+		ProbationHours:      cfg.RiskProbationHours,
+		RestrictThreshold:   cfg.RiskRestrictThreshold,
+		RestrictRPM:         cfg.RiskRestrictRPM,
+		BlockThreshold:      cfg.RiskBlockThreshold,
+	}
+}
+
+func evaluateContentRiskDecision(
+	cfg operation_setting.ContentSafetySetting,
+	profile model.UserRiskProfile,
+	userGroup string,
+	level string,
+	inProbation bool,
+	trustScore int,
+	syncForcedByQueue bool,
+) (reviewPath string, samplePercent int, steps []contentRiskDecisionStep) {
+	steps = []contentRiskDecisionStep{
+		{ID: "global_mode", Status: "skip"},
+		{ID: "admin_trusted", Status: "skip"},
+		{ID: "blocked_gate", Status: "skip"},
+		{ID: "risk_escalation", Status: "skip"},
+		{ID: "low_trust_gate", Status: "skip"},
+		{ID: "sync_policy_gate", Status: "skip"},
+		{ID: "async_path", Status: "skip"},
+	}
+	if cfg.ReviewMode == operation_setting.ContentReviewModeOff {
+		steps[0].Status = "hit"
+		return "off", 0, steps
+	}
+	if cfg.ReviewMode == operation_setting.ContentReviewModeShadow {
+		steps[0].Status = "hit"
+		return "shadow", cfg.ReviewSamplePercent, steps
+	}
+	steps[0].Status = "pass"
+
+	if profile.Trusted {
+		steps[1].Status = "hit"
+		return "trusted_async", cfg.AsyncSamplePercent, steps
+	}
+	steps[1].Status = "pass"
+
+	if level == model.RiskLevelBlocked {
+		steps[2].Status = "hit"
+		return "blocked", 0, steps
+	}
+	steps[2].Status = "pass"
+
+	if level == model.RiskLevelRestrict {
+		steps[3].Status = "hit"
+		return "sync_restrict", 100, steps
+	}
+	if level == model.RiskLevelWatch {
+		steps[3].Status = "hit"
+		return "sync_watch", 100, steps
+	}
+	steps[3].Status = "pass"
+
+	if cfg.SyncMinTrustScore > 0 && trustScore < cfg.SyncMinTrustScore {
+		steps[4].Status = "hit"
+		return "sync_low_trust", 100, steps
+	}
+	steps[4].Status = "pass"
+
+	if cfg.SyncAll || slices.Contains(cfg.SyncGroupList(), userGroup) || syncForcedByQueue {
+		steps[5].Status = "hit"
+		return "sync_policy", 100, steps
+	}
+	steps[5].Status = "pass"
+
+	steps[6].Status = "hit"
+	if inProbation {
+		return "async_probation", 100, steps
+	}
+	if cfg.AsyncSamplePercent < 100 {
+		return "async_sampled", cfg.AsyncSamplePercent, steps
+	}
+	return "async_full", 100, steps
+}
+
+func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, trustSnap model.UserTrustSnapshot, now int64, cfg operation_setting.ContentSafetySetting, thresholds model.RiskThresholds, syncForcedByQueue bool) contentRiskProfileItem {
 	round := func(score float64) float64 { return math.Round(score*100) / 100 }
 	level := profile.Level(now, thresholds)
 	watchActive := level == model.RiskLevelWatch || level == model.RiskLevelRestrict
@@ -77,14 +205,23 @@ func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, t
 			forcedSync, forcedSyncReason = true, "content_risk"
 		case cfg.SyncMinTrustScore > 0 && trustSnap.TrustScore < cfg.SyncMinTrustScore:
 			forcedSync, forcedSyncReason = true, "low_trust_score"
+		case syncForcedByQueue:
+			forcedSync, forcedSyncReason = true, "queue_forced"
 		}
 	}
+	reviewPath, samplePercent, decisionSteps := evaluateContentRiskDecision(
+		cfg, profile, user.Group, level, inProbation, trustSnap.TrustScore, syncForcedByQueue,
+	)
 	signals := trustSnap.Signals
 	if signals == nil {
 		signals = []string{}
 	}
+	breakdown := trustSnap.Breakdown
+	if breakdown == nil {
+		breakdown = []model.TrustScoreFactor{}
+	}
 	return contentRiskProfileItem{
-		UserId: profile.UserId, Username: user.Username,
+		UserId: profile.UserId, Username: user.Username, UserGroup: user.Group,
 		Score: round(profile.ScoreNow(now, thresholds)), Level: level,
 		ShadowScore: round(profile.ShadowScoreNow(now, thresholds)), ShadowLevel: profile.ShadowLevel(now, thresholds),
 		WouldBlock: profile.WouldBlock(now, thresholds), Blocked: profile.Blocked, BlockedAt: profile.BlockedAt,
@@ -95,10 +232,16 @@ func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, t
 		EffectiveHalfLifeHours: effectiveHalfLifeHours,
 		EstimatedNormalAt:      profile.EstimatedNormalAt(now, thresholds),
 		TrustScore:             trustSnap.TrustScore,
+		BaseTrustTier:          trustSnap.BaseTrustTier,
 		TrustTier:              trustSnap.EffectiveTrustTier,
 		TrustSignals:           signals,
+		TrustBreakdown:         breakdown,
 		ForcedSync:             forcedSync,
 		ForcedSyncReason:       forcedSyncReason,
+		SyncForcedByQueue:      syncForcedByQueue,
+		ReviewPath:             reviewPath,
+		ReviewSamplePercent:    samplePercent,
+		DecisionSteps:          decisionSteps,
 	}
 }
 
@@ -107,9 +250,16 @@ func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, t
 // substring of the account name.
 func GetContentRiskProfiles(c *gin.Context) {
 	page := common.GetPageQuery(c)
-	filter := model.UserRiskProfileFilter{Level: c.Query("level"), Username: c.Query("username"), Shadow: c.Query("view") == "shadow"}
+	scope := c.Query("scope")
+	filter := model.UserRiskProfileFilter{
+		Level:           c.Query("level"),
+		Username:        c.Query("username"),
+		Shadow:          c.Query("view") == "shadow",
+		IncludeAllUsers: scope == "all",
+	}
 	valid := page.Page >= 1 && page.PageSize >= 1 && page.Page <= 100000000 && len(filter.Username) <= 64 &&
 		slices.Contains([]string{"", "enforce", "shadow"}, c.Query("view")) &&
+		slices.Contains([]string{"", "risk_only", "all"}, scope) &&
 		slices.Contains([]string{"", model.RiskLevelNormal, model.RiskLevelWatch, model.RiskLevelRestrict, model.RiskLevelBlocked}, filter.Level)
 	if raw := c.Query("user_id"); raw != "" {
 		userId, err := strconv.Atoi(raw)
@@ -154,6 +304,7 @@ func GetContentRiskProfiles(c *gin.Context) {
 			userMap[u.Id] = u
 		}
 	}
+	reqCtx := c.Request.Context()
 	items := make([]contentRiskProfileItem, len(rows))
 	for i, row := range rows {
 		u := userMap[row.UserId]
@@ -163,11 +314,15 @@ func GetContentRiskProfiles(c *gin.Context) {
 			common.ApiError(c, sErr)
 			return
 		}
-		items[i] = newContentRiskProfileItem(row.UserRiskProfile, u, snap, now, cfg, thresholds)
+		items[i] = newContentRiskProfileItem(row.UserRiskProfile, u, snap, now, cfg, thresholds, contentsafety.SyncForced(reqCtx, u.Id))
 	}
-	page.SetItems(items)
-	page.SetTotal(int(total))
-	common.ApiSuccess(c, page)
+	common.ApiSuccess(c, contentRiskProfilePageResponse{
+		Items:    items,
+		Total:    int(total),
+		Page:     page.Page,
+		PageSize: page.PageSize,
+		Policy:   newContentRiskPolicySummary(cfg),
+	})
 }
 
 // contentRiskTarget reads the account a risk profile route names. An account
@@ -205,7 +360,7 @@ func respondContentRiskProfile(c *gin.Context, user model.User) {
 		return
 	}
 	cfg := operation_setting.GetContentSafetySetting().Bounded()
-	common.ApiSuccess(c, newContentRiskProfileItem(profile, user, snap, common.GetTimestamp(), cfg, contentsafety.RiskThresholds(cfg)))
+	common.ApiSuccess(c, newContentRiskProfileItem(profile, user, snap, common.GetTimestamp(), cfg, contentsafety.RiskThresholds(cfg), contentsafety.SyncForced(c.Request.Context(), user.Id)))
 }
 
 // GetContentRiskProfile returns one account's risk profile; an account

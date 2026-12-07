@@ -35,25 +35,33 @@ const (
 	subnetClusterWindowSeconds = 7 * 86400
 )
 
+// TrustScoreFactor records one additive or subtractive factor contributing to
+// an account's unified 0..100 registration trust score.
+type TrustScoreFactor struct {
+	Code  string `json:"code"`
+	Delta int    `json:"delta"`
+}
+
 // UserTrustSnapshot is the unified identity trust evaluation of an account.
 // TrustScore (0..100) depends strictly on verifiable proof-of-trust signals
 // (LinuxDO trust level, real paid orders, identity provider cost) and anti-sybil
 // risk signals (duplicate natural identity, same-subnet cluster registration).
 // Registration age and invitation relationships never add or subtract score.
 type UserTrustSnapshot struct {
-	TrustScore            int      `json:"trust_score"`
-	BaseTrustTier         int      `json:"base_trust_tier"`
-	EffectiveTrustTier    int      `json:"effective_trust_tier"`
-	HasRealPaid           bool     `json:"has_real_paid"`
-	RealPaidCNY           float64  `json:"real_paid_cny"`
-	HasLinuxDO            bool     `json:"has_linuxdo"`
-	LinuxDOTrustLevel     int      `json:"linux_do_trust_level"`
-	DuplicateIdentityHit  bool     `json:"duplicate_identity_hit"`
-	SubnetClusterHit      bool     `json:"subnet_cluster_hit"`
-	ContentRiskRestricted bool     `json:"content_risk_restricted"`
-	ContentRiskBlocked    bool     `json:"content_risk_blocked"`
-	AdminTrusted          bool     `json:"admin_trusted"`
-	Signals               []string `json:"signals"`
+	TrustScore            int                `json:"trust_score"`
+	BaseTrustTier         int                `json:"base_trust_tier"`
+	EffectiveTrustTier    int                `json:"effective_trust_tier"`
+	HasRealPaid           bool               `json:"has_real_paid"`
+	RealPaidCNY           float64            `json:"real_paid_cny"`
+	HasLinuxDO            bool               `json:"has_linuxdo"`
+	LinuxDOTrustLevel     int                `json:"linux_do_trust_level"`
+	DuplicateIdentityHit  bool               `json:"duplicate_identity_hit"`
+	SubnetClusterHit      bool               `json:"subnet_cluster_hit"`
+	ContentRiskRestricted bool               `json:"content_risk_restricted"`
+	ContentRiskBlocked    bool               `json:"content_risk_blocked"`
+	AdminTrusted          bool               `json:"admin_trusted"`
+	Signals               []string           `json:"signals"`
+	Breakdown             []TrustScoreFactor `json:"breakdown"`
 }
 
 var (
@@ -138,9 +146,12 @@ func ComputeUserTrustSnapshot(
 		ContentRiskBlocked:    contentRiskBlocked,
 		AdminTrusted:          adminTrusted,
 		Signals:               make([]string, 0, 4),
+		Breakdown:             make([]TrustScoreFactor, 0, 4),
 	}
 	if user == nil {
-		snap.TrustScore = clampTrustScore(cfg.TrustScoreCustomDomain)
+		base := clampTrustScore(cfg.TrustScoreCustomDomain)
+		snap.TrustScore = base
+		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalCustomDomain, Delta: base})
 		return snap
 	}
 
@@ -190,23 +201,32 @@ func ComputeUserTrustSnapshot(
 	}
 	if primarySignal != "" {
 		snap.Signals = append(snap.Signals, primarySignal)
+		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: primarySignal, Delta: identityBase})
 	}
 
 	score := identityBase
 	if paidQualifiedT3 {
 		snap.Signals = append(snap.Signals, TrustSignalRealPaid)
 		if bonus := clampTrustScore(cfg.TrustScoreRealPaidBonus); bonus > 0 {
-			score = max(score+bonus, TrustScoreT3Min)
+			nextScore := max(score+bonus, TrustScoreT3Min)
+			snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalRealPaid, Delta: nextScore - score})
+			score = nextScore
+		} else {
+			snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalRealPaid, Delta: 0})
 		}
 	}
 
 	if duplicateIdentityHit {
 		snap.Signals = append(snap.Signals, TrustSignalDuplicateIdentity)
-		score -= clampTrustScore(cfg.TrustScoreDuplicateIdentityPenalty)
+		penalty := clampTrustScore(cfg.TrustScoreDuplicateIdentityPenalty)
+		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalDuplicateIdentity, Delta: -penalty})
+		score -= penalty
 	}
 	if subnetClusterHit && !linuxDOQualifiedT3 && !paidQualifiedT3 {
 		snap.Signals = append(snap.Signals, TrustSignalSubnetCluster)
-		score -= clampTrustScore(cfg.TrustScoreSubnetClusterPenalty)
+		penalty := clampTrustScore(cfg.TrustScoreSubnetClusterPenalty)
+		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalSubnetCluster, Delta: -penalty})
+		score -= penalty
 	} else {
 		snap.SubnetClusterHit = false
 	}

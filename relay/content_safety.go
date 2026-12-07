@@ -164,10 +164,12 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 	}
 	// A shadow review reads the sample of the new text, and with a budget
 	// the rest in the slots max_units leaves, when queueContentReview finds
-	// the minute's budget allows it. Enforced reviews read all of it: text
-	// left out is never cached, so an account turning synchronous would find
-	// its whole history new and over max_units. Cached verdicts count
-	// whatever the sample.
+	// the minute's budget allows it. In enforce mode, synchronous reviews
+	// (low-trust, watched/restricted, sync_all, sync_groups, queue-forced)
+	// and post-watch probation accounts always read 100% of new text;
+	// high-trust normal accounts outside probation may be sampled in the
+	// background at AsyncSamplePercent and switch to 100% sync immediately
+	// upon any risk escalation. Cached verdicts count whatever the sample.
 	if plan.mode == model.ContentSafetyModeShadow && cfg.ReviewSamplePercent < 100 {
 		sampled := make([]contentsafety.Unit, 0, len(plan.pending))
 		for _, unit := range plan.pending {
@@ -180,6 +182,21 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 		plan.pending = sampled
 		if len(plan.pending) == 0 && len(plan.extra) == 0 && len(plan.flagged) == 0 && plan.truncated == 0 {
 			return nil
+		}
+	} else if plan.mode == model.ContentSafetyModeAsync && cfg.AsyncSamplePercent < 100 {
+		state, hasState := common.GetContextKeyType[contentsafety.RiskState](c, constant.ContextKeyContentRiskState)
+		inProbation := hasState && state.InProbation(plan.startedAt, contentsafety.RiskThresholds(cfg))
+		if !inProbation {
+			sampled := make([]contentsafety.Unit, 0, len(plan.pending))
+			for _, unit := range plan.pending {
+				if contentsafety.SampledForReview(info.UserId, unit.Key, cfg.AsyncSamplePercent) {
+					sampled = append(sampled, unit)
+				}
+			}
+			plan.pending = sampled
+			if len(plan.pending) == 0 && len(plan.flagged) == 0 && plan.truncated == 0 {
+				return nil
+			}
 		}
 	}
 	if len(plan.pending) > cfg.MaxUnits {
@@ -225,6 +242,7 @@ func needsSyncReview(c *gin.Context, info *relaycommon.RelayInfo, cfg operation_
 			logger.LogError(c, common.LogText("content risk state read failed: %s", err.Error()))
 			return true
 		}
+		common.SetContextKey(c, constant.ContextKeyContentRiskState, state)
 	}
 	if state.Trusted {
 		return false

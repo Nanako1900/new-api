@@ -1457,8 +1457,9 @@ func TestContentRiskProfilesForAuditors(t *testing.T) {
 		Success    bool
 		MessageKey string `json:"message_key"`
 		Data       struct {
-			Items []contentRiskProfileItem
-			Total int
+			Items  []contentRiskProfileItem
+			Total  int
+			Policy contentRiskPolicySummary
 		}
 	}
 	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?level=blocked", pat).Body.Bytes(), &list))
@@ -1473,12 +1474,28 @@ func TestContentRiskProfilesForAuditors(t *testing.T) {
 	assert.Equal(t, 40.0, list.Data.Items[0].Score)
 	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?level=blocked", rootToken).Body.Bytes(), &list))
 	assert.Equal(t, 3, list.Data.Total, "root sees every account")
-	for _, query := range []string{"level=bogus", "view=both", "trusted=yes", "trust_tier=0", "trust_tier=4", "user_id=0", "user_id=x", "username=" + strings.Repeat("u", 65)} {
+	for _, query := range []string{"level=bogus", "view=both", "scope=invalid", "trusted=yes", "trust_tier=0", "trust_tier=4", "user_id=0", "user_id=x", "username=" + strings.Repeat("u", 65)} {
 		list.MessageKey = ""
 		require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?"+query, pat).Body.Bytes(), &list))
 		assert.False(t, list.Success, query)
 		assert.Equal(t, "Invalid content risk profile query", list.MessageKey, query)
 	}
+
+	savedCfg := *operation_setting.GetContentSafetySetting()
+	t.Cleanup(func() { *operation_setting.GetContentSafetySetting() = savedCfg })
+	operation_setting.GetContentSafetySetting().ReviewMode = operation_setting.ContentReviewModeEnforce
+	operation_setting.GetContentSafetySetting().AsyncSamplePercent = 25
+
+	// scope=all includes accounts without stored user_risk_profiles rows (quiet) and returns policy summary.
+	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"?scope=all&username=quiet-risk", pat).Body.Bytes(), &list))
+	require.True(t, list.Success)
+	require.Equal(t, 1, list.Data.Total)
+	assert.Equal(t, "quiet-risk", list.Data.Items[0].Username)
+	assert.Equal(t, "sync_low_trust", list.Data.Items[0].ReviewPath)
+	assert.Equal(t, 100, list.Data.Items[0].ReviewSamplePercent)
+	assert.Equal(t, operation_setting.ContentReviewModeEnforce, list.Data.Policy.ReviewMode)
+	assert.Equal(t, 25, list.Data.Policy.AsyncSamplePercent)
+	assert.Equal(t, 60, list.Data.Policy.SyncMinTrustScore)
 
 	var one struct {
 		Success    bool
@@ -1487,11 +1504,20 @@ func TestContentRiskProfilesForAuditors(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(auditRequest(router, "GET", fmt.Sprintf("%s/%d", path, quiet.Id), pat).Body.Bytes(), &one))
 	require.True(t, one.Success)
-	assert.Equal(t, contentRiskProfileItem{
-		UserId: quiet.Id, Username: "quiet-risk", Level: model.RiskLevelNormal, ShadowLevel: model.RiskLevelNormal,
-		TrustScore: 15, TrustTier: model.TrustTierT1, TrustSignals: []string{model.TrustSignalCustomDomain},
-		ForcedSync: true, ForcedSyncReason: "low_trust_score",
-	}, one.Data, "an account without a risk profile reports its registration trust score and forced-sync reason")
+	assert.Equal(t, quiet.Id, one.Data.UserId)
+	assert.Equal(t, "quiet-risk", one.Data.Username)
+	assert.Equal(t, model.RiskLevelNormal, one.Data.Level)
+	assert.Equal(t, 15, one.Data.TrustScore)
+	assert.Equal(t, model.TrustTierT1, one.Data.BaseTrustTier)
+	assert.Equal(t, model.TrustTierT1, one.Data.TrustTier)
+	assert.Equal(t, []string{model.TrustSignalCustomDomain}, one.Data.TrustSignals)
+	assert.Equal(t, []model.TrustScoreFactor{{Code: model.TrustSignalCustomDomain, Delta: 15}}, one.Data.TrustBreakdown)
+	assert.True(t, one.Data.ForcedSync)
+	assert.Equal(t, "low_trust_score", one.Data.ForcedSyncReason)
+	assert.Equal(t, "sync_low_trust", one.Data.ReviewPath)
+	assert.Equal(t, 100, one.Data.ReviewSamplePercent)
+	require.Len(t, one.Data.DecisionSteps, 7)
+	assert.Equal(t, contentRiskDecisionStep{ID: "low_trust_gate", Status: "hit"}, one.Data.DecisionSteps[4])
 	for _, target := range []string{fmt.Sprint(root.Id), fmt.Sprint(base + 9)} {
 		require.NoError(t, common.Unmarshal(auditRequest(router, "GET", path+"/"+target, pat).Body.Bytes(), &one))
 		assert.Equal(t, "User does not exist", one.MessageKey, target)
