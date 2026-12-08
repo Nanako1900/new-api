@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import { Mail, Shield, Send, Link2, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -46,6 +47,7 @@ import type {
 import { useDialogs } from '@/hooks/use-dialog'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
+import { subscribeAccountBindingEvents } from '@/lib/auth-session-sync'
 import {
   buildOAuthAuthorizationUrl,
   indexCustomOAuthBindings,
@@ -56,6 +58,7 @@ import {
   authRequestOptions,
   authResult,
 } from '@/lib/secure-verification'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useAccountSecurity } from '../hooks/use-account-security'
 import { EmailBindDialog } from './dialogs/email-bind-dialog'
@@ -80,6 +83,8 @@ type PreparedOAuthBinding = AccountSecurityResult & {
 
 export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const currentUserId = useAuthStore((state) => state.auth.user?.id)
   const dialogs = useDialogs<DialogKey>()
   const { status, loading } = useStatus()
   const [customBindings, setCustomBindings] = useState<CustomOAuthBinding[]>([])
@@ -214,6 +219,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
       toast.success(t('Binding successful!'))
       onUpdate()
       await fetchCustomBindings()
+      void queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
     }
   }
 
@@ -226,6 +232,16 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
     setUnbindTarget(null)
     closeDialogs()
   }, [security.sessionKey, closeDialogs])
+
+  useEffect(() => {
+    if (!currentUserId) return
+    return subscribeAccountBindingEvents((event) => {
+      if (event.userId !== currentUserId) return
+      onUpdate()
+      void fetchCustomBindings()
+      void queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
+    })
+  }, [currentUserId, fetchCustomBindings, onUpdate, queryClient])
 
   if (!profile || !status || loading) return null
 

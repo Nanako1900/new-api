@@ -19,8 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import {
+  clearOAuthPopupMarker,
   getOAuthSessionStorage,
   markOAuthPopup,
+  readOAuthPopupMarker,
   resolveOAuthCallbackMode,
   type OAuthModeStorage,
 } from '../oauth-callback-mode'
@@ -30,6 +32,7 @@ function fakeStorage(initial: Record<string, string> = {}): OAuthModeStorage {
   return {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
   }
 }
 
@@ -189,5 +192,17 @@ describe('OAuth bind popup storage', () => {
         'bind'
       )
     ).toBe(false)
+  })
+
+  test('reads and clears popup markers strictly by provider and state without requiring an opener', () => {
+    const storage = fakeStorage()
+    expect(markOAuthPopup(storage, 'linuxdo', bindState, 'bind')).toBe(true)
+
+    expect(readOAuthPopupMarker('linuxdo', bindState, storage)).toBe('bind')
+    expect(readOAuthPopupMarker('linuxdo', 'other-state', storage)).toBe(null)
+    expect(readOAuthPopupMarker('github', bindState, storage)).toBe(null)
+
+    clearOAuthPopupMarker(storage, 'linuxdo')
+    expect(readOAuthPopupMarker('linuxdo', bindState, storage)).toBe(null)
   })
 })
