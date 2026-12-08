@@ -19,7 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { StatusBadge, type StatusBadgeProps } from './status-badge'
 import { Badge } from './ui/badge'
@@ -51,6 +53,54 @@ export function GroupMultiplierBadge(props: {
       {props.children}
       <span>{props.label ?? `${props.ratio}x`}</span>
     </Badge>
+  )
+}
+
+/**
+ * A group's billing ratio as neutral, labelled text, so it never reads as a
+ * discount. Only a finite number shows: the Auto group's ratio is a word.
+ */
+export function GroupRatioBadge(props: {
+  ratio: number | string | null | undefined
+  className?: string
+}) {
+  const { t, i18n } = useTranslation()
+  if (typeof props.ratio !== 'number' || !Number.isFinite(props.ratio)) {
+    return null
+  }
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  // formatNumber keeps two decimals, which would turn 0.125 into 0.13.
+  const value = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 6,
+  }).format(props.ratio)
+
+  return (
+    <GroupMultiplierBadge
+      label={t('Ratio: {{value}}', { value })}
+      className={cn('shrink-0 text-xs whitespace-nowrap', props.className)}
+    />
+  )
+}
+
+/**
+ * What ratio 1 costs. The sentence holds only where $1 of quota is shown as
+ * ¥1, so other currency settings show nothing.
+ */
+export function GroupRatioHint(props: { className?: string }) {
+  const { t } = useTranslation()
+  const isYuanPerDollar = useSystemConfigStore(
+    (state) =>
+      state.config.currency.quotaDisplayType === 'CNY' &&
+      state.config.currency.usdExchangeRate === 1
+  )
+  if (!isYuanPerDollar) return null
+
+  return (
+    <span className={props.className}>
+      {t(
+        'Ratio 1 means usage worth $1 at official prices costs about ¥1. The lower the ratio, the less you pay.'
+      )}
+    </span>
   )
 }
 

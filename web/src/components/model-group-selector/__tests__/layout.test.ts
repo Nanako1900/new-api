@@ -28,7 +28,7 @@ describe('model group selector layout', () => {
     const groupScrollClasses =
       modelGroupSelectorLayoutClasses.groupScroll.split(' ')
 
-    expect(groupScrollClasses.includes('auto-rows-[2rem]')).toBeTruthy()
+    expect(groupScrollClasses.includes('auto-rows-[3rem]')).toBeTruthy()
     expect(groupScrollClasses.includes('content-start')).toBeTruthy()
   })
 

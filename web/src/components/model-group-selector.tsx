@@ -38,6 +38,7 @@ For commercial licensing, please contact support@quantumnous.com
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { GroupRatioBadge } from '@/components/group-badge'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -740,11 +741,26 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       >
         {groups.map((group) => {
           const isSelected = selectedGroup === group.value
+          const name = (
+            <span className='min-w-0 truncate font-medium'>{group.label}</span>
+          )
+          const check = (
+            <Check
+              className={cn(
+                'size-3.5 shrink-0',
+                isSelected ? 'opacity-100' : 'opacity-0'
+              )}
+            />
+          )
+          const ratio = group.value === 'auto' ? undefined : group.ratio
 
           return (
             <button
               className={cn(
-                'flex min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
+                'flex min-h-8 min-w-0 rounded-md px-2.5 py-1 text-left text-[12px] leading-4 transition-colors',
+                isMobile
+                  ? 'items-center justify-between gap-2'
+                  : 'flex-col justify-center gap-0.5',
                 isSelected
                   ? 'bg-primary/10 text-foreground'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -755,15 +771,28 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               ref={isSelected ? selectedGroupOptionRef : undefined}
               type='button'
             >
-              <span className='min-w-0 truncate font-medium'>
-                {group.label}
-              </span>
-              <Check
-                className={cn(
-                  'size-3.5 shrink-0',
-                  isSelected ? 'opacity-100' : 'opacity-0'
-                )}
-              />
+              {isMobile ? (
+                <>
+                  {/* The full-width list has room for the ratio beside the name. */}
+                  <span className='flex min-w-0 items-center gap-2'>
+                    {name}
+                    <GroupRatioBadge ratio={ratio} />
+                  </span>
+                  {check}
+                </>
+              ) : (
+                <>
+                  <span className='flex min-w-0 items-center justify-between gap-2'>
+                    {name}
+                    {check}
+                  </span>
+                  {/* Its own line: beside the name it would crowd this narrow column. */}
+                  <GroupRatioBadge
+                    className='max-w-full self-start'
+                    ratio={ratio}
+                  />
+                </>
+              )}
             </button>
           )
         })}

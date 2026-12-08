@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { GroupRatioBadge } from '@/components/group-badge'
 import { GroupSelector } from '@/components/model-group-selector'
 import { Badge } from '@/components/ui/badge'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -65,15 +66,18 @@ function MeowChannelOption(props: { channel: MeowChannel; selected: boolean }) {
           {translateServerText(t, channelUsageDescription(props.channel)) ||
             t('Model access and pricing')}
         </span>
-        <Badge
-          variant='secondary'
-          className='mt-1 gap-1.5 text-[11px] font-normal'
-        >
-          <span className='font-medium tabular-nums'>
-            {formatNumber(props.channel.models.length, locale)}
-          </span>
-          {t('Models')}
-        </Badge>
+        <span className='mt-1 flex flex-wrap items-center gap-1.5'>
+          <Badge
+            variant='secondary'
+            className='gap-1.5 text-[11px] font-normal'
+          >
+            <span className='font-medium tabular-nums'>
+              {formatNumber(props.channel.models.length, locale)}
+            </span>
+            {t('Models')}
+          </Badge>
+          <GroupRatioBadge ratio={props.channel.ratio} />
+        </span>
       </span>
     </span>
   )
@@ -131,6 +135,7 @@ export function MeowChannelPicker(props: MeowChannelPickerProps) {
             className='data-[checked=true]:border-primary/40 data-[checked=true]:bg-primary/10 data-[checked=true]:text-primary h-auto min-h-10 max-w-full min-w-0 gap-2 rounded-lg px-3 py-2 whitespace-normal'
           >
             <span className='min-w-0 text-left break-all'>{channel.group}</span>
+            <GroupRatioBadge ratio={channel.ratio} />
             <Badge
               variant='secondary'
               className='shrink-0 font-normal tabular-nums'

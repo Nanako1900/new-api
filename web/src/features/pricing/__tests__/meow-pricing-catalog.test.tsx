@@ -308,6 +308,118 @@ describe('meow pricing catalog', () => {
     expect(option).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('shows the ratio between the name and the model count in desktop channel choices', async () => {
+    mockApi()
+    renderCatalog()
+    await sonnetRow('Models · Official')
+    const choices = screen.getByRole('group', { name: 'Choose a channel' })
+    expect(
+      within(choices).getByRole('button', { name: 'official' })
+    ).toHaveTextContent(/^officialRatio: 1\.5Models 1$/)
+    expect(
+      within(choices).getByRole('button', { name: 'kiro' })
+    ).toHaveTextContent(/^kiroRatio: 0\.9Models 1$/)
+  })
+
+  it('shows the ratio beside the model count in mobile channel options', async () => {
+    const previousWidth = window.innerWidth
+    const pointerCapture = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'setPointerCapture'
+    )
+    // jsdom does not implement the pointer capture used by the drawer.
+    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    try {
+      const user = userEvent.setup()
+      mockApi()
+      renderCatalog()
+      await sonnetRow('Models · Official')
+      await user.click(screen.getByRole('combobox', { name: 'official' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Choose Group' })
+      const kiro = within(dialog).getByRole('button', { name: /kiro/ })
+      expect(kiro).toHaveTextContent('1ModelsRatio: 0.9')
+      expect(
+        within(kiro).getByText('Ratio: 0.9').closest('[data-slot="badge"]')
+          ?.parentElement
+      ).toBe(
+        within(kiro).getByText('Models').closest('[data-slot="badge"]')
+          ?.parentElement
+      )
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: previousWidth,
+      })
+      if (pointerCapture) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'setPointerCapture',
+          pointerCapture
+        )
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
+      }
+    }
+  })
+
+  it('shows the ratio after the copy button and before the description in the channel heading', async () => {
+    mockApi()
+    renderCatalog()
+    await sonnetRow('Models · Official')
+    const section = screen.getByRole('region', { name: 'Channel models' })
+    const copy = within(section).getByRole('button', {
+      name: 'Copy group name',
+    })
+    const ratio = within(section).getByText('Ratio: 1.5')
+    const description = within(section).getByText('Official')
+    expect(copy.compareDocumentPosition(ratio)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+    expect(ratio.compareDocumentPosition(description)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  })
+
+  it('keeps the ratio out of model rows', async () => {
+    mockApi()
+    renderCatalog()
+    expect(await sonnetRow('Models · Official')).not.toHaveTextContent('Ratio')
+  })
+
+  it.each([
+    { quotaDisplayType: 'CNY' as const, usdExchangeRate: 1, shown: true },
+    { quotaDisplayType: 'USD' as const, usdExchangeRate: 1, shown: false },
+  ])(
+    'explains ratio 1 after the channel note: $quotaDisplayType at $usdExchangeRate shows it $shown',
+    async (testCase) => {
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType: testCase.quotaDisplayType,
+          usdExchangeRate: testCase.usdExchangeRate,
+        },
+      })
+      mockApi()
+      renderCatalog()
+      await sonnetRow('Models · Official')
+      const note = screen.getByText(/^Prices include the selected channel/)
+      const hint =
+        'Ratio 1 means usage worth $1 at official prices costs about ¥1. The lower the ratio, the less you pay.'
+      if (testCase.shown) {
+        expect(note).toHaveTextContent(hint)
+      } else {
+        expect(note).not.toHaveTextContent('Ratio 1 means')
+      }
+    }
+  )
+
   it('shows one channel at a time and remembers the selected channel', async () => {
     const user = userEvent.setup()
     const onGroupChange = vi.fn()
@@ -453,7 +565,9 @@ describe('meow pricing catalog', () => {
     expect(
       screen.queryByRole('button', { name: 'Standard' })
     ).not.toBeInTheDocument()
-    expect(screen.queryByText(/official price/i)).not.toBeInTheDocument()
+    // The comparison badges end with "official price"; the ratio hint below
+    // the table mentions official prices mid-sentence and is not one of them.
+    expect(screen.queryByText(/official price$/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('deletion')).not.toBeInTheDocument()
     expect(
       screen.getByText('Token prices: CNY / 1M tokens')

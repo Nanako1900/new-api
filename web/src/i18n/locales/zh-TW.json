@@ -6270,6 +6270,7 @@
     "Rate Limiting": "速率限制",
     "Rate limits": "速率限制",
     "Ratio": "倍率",
+    "Ratio 1 means usage worth $1 at official prices costs about ¥1. The lower the ratio, the less you pay.": "倍率 1 指官方價 $1 的用量約扣 ¥1，倍率越低越便宜。",
     "Ratio applied to audio completions for streaming models.": "套用於串流模型音頻完成的比例。",
     "Ratio applied to audio inputs where supported by the upstream model.": "套用於上游模型支援的音頻輸入的比例。",
     "Ratio applied when creating cache entries for supported models.": "為支援的模型建立緩存條目時套用的倍率。",

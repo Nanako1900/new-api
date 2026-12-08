@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { EmptyState } from '@/components/empty-state'
+import { GroupRatioBadge, GroupRatioHint } from '@/components/group-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { providerOf } from '@/features/home/lib/provider-models'
@@ -83,6 +84,7 @@ export function MeowChannelModels(props: {
               className='size-6'
               iconClassName='size-3'
             />
+            <GroupRatioBadge ratio={props.channel.ratio} />
             <span className='text-muted-foreground text-xs'>
               {translateServerText(t, channelUsageDescription(props.channel))}
             </span>
@@ -145,7 +147,8 @@ export function MeowChannelModels(props: {
       <p className='text-muted-foreground border-t px-4 py-3 text-xs sm:px-5'>
         {t(
           'Prices include the selected channel multiplier. Select this group when creating an API key. The table shows channel performance over the last 24 hours.'
-        )}
+        )}{' '}
+        <GroupRatioHint />
       </p>
     </section>
   )

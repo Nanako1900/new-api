@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test } from 'vitest'
 
 let shouldReduceMotion = false
 const reducedMotionMediaQuery = window.matchMedia('(prefers-reduced-motion)')
@@ -39,6 +39,8 @@ const { useState } = await import('react')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { ApiKeyGroupCombobox } = await import('../api-key-group-combobox')
+const { DEFAULT_CURRENCY_CONFIG, useSystemConfigStore } =
+  await import('@/stores/system-config-store')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -132,6 +134,39 @@ describe('API key group combobox Auto effect', () => {
       .getByText('Comparable models: about 75% below reference')
       .closest('[data-slot="badge"]')
     expect(priceBadge?.parentElement).toHaveClass('basis-full', 'sm:basis-auto')
+  })
+  test('a discounted option hides the built-in trailing tick so no blank row follows the badge, keeping its own check', () => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <ApiKeyGroupCombobox
+          options={[
+            {
+              value: 'pool',
+              label: 'Pool',
+              ratio: 0.3,
+              comparison: {
+                factor: 0.25,
+                uniform: true,
+                priceCount: 3,
+                comparableModels: 2,
+                totalModels: 2,
+              },
+            },
+          ]}
+          value='pool'
+          onValueChange={() => undefined}
+        />
+      </I18nextProvider>
+    )
+    fireEvent.click(getTrigger())
+    const option = getCommandItem('Pool')
+    const ownCheck = option.querySelector(':scope > svg.lucide-check')
+    const builtInTick = option.lastElementChild
+
+    expect(option).toHaveClass('[&>svg:last-child]:hidden')
+    expect(builtInTick).toBeInstanceOf(SVGSVGElement)
+    expect(builtInTick).not.toBe(ownCheck)
+    expect(ownCheck).toHaveClass('opacity-100')
   })
   test('does not present an internal billing coefficient as a customer discount', () => {
     render(<Harness initialValue='vip' />)
@@ -300,4 +335,134 @@ describe('API key group combobox compact size', () => {
     )
     expect(getTrigger()).toHaveTextContent('Select a group')
   })
+})
+
+const RATIO_HINT =
+  'Ratio 1 means usage worth $1 at official prices costs about ¥1. The lower the ratio, the less you pay.'
+
+function renderSingleGroup(ratio: number | string, value = 'free') {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <ApiKeyGroupCombobox
+        options={[{ value, label: value, desc: 'Single group', ratio }]}
+        value={value}
+        onValueChange={() => undefined}
+      />
+    </I18nextProvider>
+  )
+}
+
+describe('API key group combobox ratio', () => {
+  afterEach(() => {
+    useSystemConfigStore
+      .getState()
+      .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+  })
+
+  test('an option shows its ratio as neutral text on the name line, where the name truncates first', () => {
+    render(<Harness initialValue='vip' />)
+    fireEvent.click(getTrigger())
+    const option = getCommandItem('Priority group')
+    const name = within(option).getByText('vip')
+    const ratio = within(option)
+      .getByText('Ratio: 3')
+      .closest('[data-slot="badge"]')
+    expect(ratio?.parentElement).toBe(name.parentElement)
+    expect(name).toHaveClass('min-w-0', 'truncate')
+    expect(ratio).toHaveClass('shrink-0', 'text-muted-foreground')
+  })
+
+  test('the default trigger shows the selected ratio beside the group name', () => {
+    render(<Harness initialValue='vip' />)
+    const ratio = within(getTrigger()).getByText('Ratio: 3')
+    expect(ratio.closest('[data-slot="badge"]')?.parentElement).toBe(
+      within(getTrigger()).getByText('vip').parentElement
+    )
+  })
+
+  test('a compact trigger leaves out the ratio that its options show', () => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <ApiKeyGroupCombobox
+          size='compact'
+          options={options}
+          value='vip'
+          onValueChange={() => undefined}
+        />
+      </I18nextProvider>
+    )
+    expect(getTrigger()).not.toHaveTextContent('Ratio')
+    fireEvent.click(getTrigger())
+    expect(getCommandItem('Priority group')).toHaveTextContent('Ratio: 3')
+  })
+
+  test.each(['自动', 1])(
+    'the Auto group shows no ratio when the server sends %s',
+    (ratio) => {
+      renderSingleGroup(ratio, 'auto')
+      expect(getTrigger()).not.toHaveTextContent('Ratio')
+      fireEvent.click(getTrigger())
+      expect(getCommandItem('Single group')).not.toHaveTextContent('Ratio')
+    }
+  )
+
+  test.each([
+    { ratio: 0, expected: 'Ratio: 0' },
+    { ratio: 0.125, expected: 'Ratio: 0.125' },
+  ])('a ratio of $ratio shows as $expected', (testCase) => {
+    renderSingleGroup(testCase.ratio)
+    expect(getTrigger()).toHaveTextContent(testCase.expected)
+    fireEvent.click(getTrigger())
+    expect(getCommandItem('Single group')).toHaveTextContent(testCase.expected)
+  })
+
+  test('explains ratio 1 below the scrolling list when $1 of quota shows as ¥1', () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 1,
+      },
+    })
+    render(<Harness initialValue='vip' />)
+    fireEvent.click(getTrigger())
+    const hint = screen.getByText(RATIO_HINT)
+    expect(hint.closest('[data-slot="command-list"]')).toBe(null)
+  })
+
+  test('caps the dropdown at the available height so only the option list shrinks', () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 1,
+      },
+    })
+    render(<Harness initialValue='vip' />)
+    fireEvent.click(getTrigger())
+    const popup = document.querySelector('[data-slot="popover-content"]')
+    expect(popup).toHaveClass('max-h-(--available-height)', 'flex-col')
+    expect(popup?.querySelector('[data-slot="command"]')).toHaveClass('min-h-0')
+    expect(popup?.querySelector('[data-slot="command-list"]')).toHaveClass(
+      'max-h-[360px]',
+      'overflow-y-auto'
+    )
+    expect(screen.getByText(RATIO_HINT)).toHaveClass('shrink-0')
+  })
+
+  test.each([
+    { quotaDisplayType: 'USD' as const, usdExchangeRate: 1 },
+    { quotaDisplayType: 'CNY' as const, usdExchangeRate: 7.3 },
+  ])(
+    'leaves out the ratio hint for $quotaDisplayType at $usdExchangeRate per dollar',
+    (currency) => {
+      useSystemConfigStore.getState().setConfig({
+        currency: { ...DEFAULT_CURRENCY_CONFIG, ...currency },
+      })
+      render(<Harness initialValue='vip' />)
+      fireEvent.click(getTrigger())
+      expect(getCommandItem('Priority group')).toBeInTheDocument()
+      expect(screen.queryByText(RATIO_HINT)).not.toBeInTheDocument()
+    }
+  )
 })
