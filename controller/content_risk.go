@@ -156,7 +156,7 @@ func evaluateContentRiskDecision(
 	}
 	steps[4].Status = "pass"
 
-	if cfg.SyncAll || slices.Contains(cfg.SyncGroupList(), userGroup) || syncForcedByQueue {
+	if cfg.SyncAll || slices.Contains(cfg.SyncGroupList(), userGroup) {
 		steps[5].Status = "hit"
 		return "sync_policy", 100, steps
 	}
@@ -205,12 +205,10 @@ func newContentRiskProfileItem(profile model.UserRiskProfile, user model.User, t
 			forcedSync, forcedSyncReason = true, "content_risk"
 		case cfg.SyncMinTrustScore > 0 && trustSnap.TrustScore < cfg.SyncMinTrustScore:
 			forcedSync, forcedSyncReason = true, "low_trust_score"
-		case syncForcedByQueue:
-			forcedSync, forcedSyncReason = true, "queue_forced"
 		}
 	}
 	reviewPath, samplePercent, decisionSteps := evaluateContentRiskDecision(
-		cfg, profile, user.Group, level, inProbation, trustSnap.TrustScore, syncForcedByQueue,
+		cfg, profile, user.Group, level, inProbation, trustSnap.TrustScore, false,
 	)
 	signals := trustSnap.Signals
 	if signals == nil {
@@ -304,7 +302,6 @@ func GetContentRiskProfiles(c *gin.Context) {
 			userMap[u.Id] = u
 		}
 	}
-	reqCtx := c.Request.Context()
 	items := make([]contentRiskProfileItem, len(rows))
 	for i, row := range rows {
 		u := userMap[row.UserId]
@@ -314,7 +311,7 @@ func GetContentRiskProfiles(c *gin.Context) {
 			common.ApiError(c, sErr)
 			return
 		}
-		items[i] = newContentRiskProfileItem(row.UserRiskProfile, u, snap, now, cfg, thresholds, contentsafety.SyncForced(reqCtx, u.Id))
+		items[i] = newContentRiskProfileItem(row.UserRiskProfile, u, snap, now, cfg, thresholds, false)
 	}
 	common.ApiSuccess(c, contentRiskProfilePageResponse{
 		Items:    items,
@@ -360,7 +357,7 @@ func respondContentRiskProfile(c *gin.Context, user model.User) {
 		return
 	}
 	cfg := operation_setting.GetContentSafetySetting().Bounded()
-	common.ApiSuccess(c, newContentRiskProfileItem(profile, user, snap, common.GetTimestamp(), cfg, contentsafety.RiskThresholds(cfg), contentsafety.SyncForced(c.Request.Context(), user.Id)))
+	common.ApiSuccess(c, newContentRiskProfileItem(profile, user, snap, common.GetTimestamp(), cfg, contentsafety.RiskThresholds(cfg), false))
 }
 
 // GetContentRiskProfile returns one account's risk profile; an account

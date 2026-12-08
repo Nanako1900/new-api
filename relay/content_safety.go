@@ -48,8 +48,6 @@ type contentReviewPlan struct {
 	pending   []contentsafety.Unit
 	flagged   []cachedUnit
 	truncated int
-	// skipped are the keys of the new units past max_units, left unreviewed.
-	skipped []string
 	// extra are the new units of a shadow review out of its sample, read too
 	// when the minute's review budget allows it as the review is queued.
 	extra     []contentsafety.Unit
@@ -165,11 +163,12 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 	// A shadow review reads the sample of the new text, and with a budget
 	// the rest in the slots max_units leaves, when queueContentReview finds
 	// the minute's budget allows it. In enforce mode, synchronous reviews
-	// (low-trust, watched/restricted, sync_all, sync_groups, queue-forced)
-	// and post-watch probation accounts always read 100% of new text;
-	// high-trust normal accounts outside probation may be sampled in the
-	// background at AsyncSamplePercent and switch to 100% sync immediately
-	// upon any risk escalation. Cached verdicts count whatever the sample.
+	// (low-trust, watched/restricted, sync_all, sync_groups) and post-watch
+	// probation accounts read 100% of new text up to max_units; high-trust
+	// normal accounts outside probation are sampled in the background at
+	// AsyncSamplePercent and switch to synchronous review only when actual
+	// non-safe verdicts raise their risk level. Cached verdicts count whatever
+	// the sample.
 	if plan.mode == model.ContentSafetyModeShadow && cfg.ReviewSamplePercent < 100 {
 		sampled := make([]contentsafety.Unit, 0, len(plan.pending))
 		for _, unit := range plan.pending {
@@ -180,7 +179,7 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 			}
 		}
 		plan.pending = sampled
-		if len(plan.pending) == 0 && len(plan.extra) == 0 && len(plan.flagged) == 0 && plan.truncated == 0 {
+		if len(plan.pending) == 0 && len(plan.extra) == 0 && len(plan.flagged) == 0 {
 			return nil
 		}
 	} else if plan.mode == model.ContentSafetyModeAsync && cfg.AsyncSamplePercent < 100 {
@@ -194,19 +193,20 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 				}
 			}
 			plan.pending = sampled
-			if len(plan.pending) == 0 && len(plan.flagged) == 0 && plan.truncated == 0 {
+			if len(plan.pending) == 0 && len(plan.flagged) == 0 {
 				return nil
 			}
 		}
+	} else if plan.mode != model.ContentSafetyModeSync && len(plan.pending) == 0 && len(plan.extra) == 0 && len(plan.flagged) == 0 {
+		return nil
 	}
 	if len(plan.pending) > cfg.MaxUnits {
 		plan.truncated += len(plan.pending) - cfg.MaxUnits
-		for _, unit := range plan.pending[cfg.MaxUnits:] {
-			plan.skipped = append(plan.skipped, unit.Key)
-		}
-		plan.pending = plan.pending[:cfg.MaxUnits]
+		plan.pending = selectPriorityUnits(plan.pending, cfg.MaxUnits)
 	}
-	plan.extra = plan.extra[:min(len(plan.extra), cfg.MaxUnits-len(plan.pending))]
+	if len(plan.extra) > cfg.MaxUnits-len(plan.pending) {
+		plan.extra = selectPriorityUnits(plan.extra, cfg.MaxUnits-len(plan.pending))
+	}
 	if plan.mode == model.ContentSafetyModeSync {
 		if apiErr := rejectCachedOrOversized(c, info, plan); apiErr != nil {
 			return apiErr
@@ -214,6 +214,45 @@ func scanRequestContent(c *gin.Context, info *relaycommon.RelayInfo, combineText
 	}
 	common.SetContextKey(c, constant.ContextKeyContentSafetyPlan, plan)
 	return nil
+}
+
+// selectPriorityUnits returns at most limit units ordered by risk signal so
+// limited review capacity covers user prompts and system instructions before
+// assistant history, tool schemas, or bulk tool outputs. Within each role,
+// the newest-first order produced by BuildUnits is preserved.
+func selectPriorityUnits(units []contentsafety.Unit, limit int) []contentsafety.Unit {
+	if limit <= 0 {
+		return nil
+	}
+	if len(units) <= limit {
+		return units
+	}
+	buckets := [5][]contentsafety.Unit{}
+	for _, unit := range units {
+		var tier int
+		switch unit.Role {
+		case contentsafety.RoleUser:
+			tier = 0
+		case contentsafety.RoleSystem:
+			tier = 1
+		case contentsafety.RoleAssistant:
+			tier = 2
+		case contentsafety.RoleMeta:
+			tier = 3
+		default:
+			tier = 4
+		}
+		buckets[tier] = append(buckets[tier], unit)
+	}
+	selected := make([]contentsafety.Unit, 0, limit)
+	for _, bucket := range buckets {
+		if len(selected) >= limit {
+			break
+		}
+		need := min(len(bucket), limit-len(selected))
+		selected = append(selected, bucket[:need]...)
+	}
+	return selected
 }
 
 // reviewEngineKey names the reviewer in verdict cache keys, so a verdict of
@@ -229,11 +268,12 @@ func reviewEngineKey(cfg operation_setting.ContentSafetySetting) string {
 
 // needsSyncReview reports whether an enforced review holds the request until
 // the reviewer answers: for every account with sync_all, for accounts in a
-// listed group, for accounts at the watch risk level or above, for low-trust
-// accounts whose registration trust score is below sync_min_trust_score, and
-// for accounts whose background reviews were recently dropped. Trusted accounts
-// are always reviewed in the background. The group is the account's own; the
-// group a token selects is the caller's choice.
+// listed group, for accounts at the watch risk level or above, and for
+// low-trust accounts whose registration trust score is below
+// sync_min_trust_score. Trusted and high-trust normal accounts always proceed
+// asynchronously and are never escalated into synchronous blocking solely due
+// to background queue pressure or prompt length. The group is the account's
+// own; the group a token selects is the caller's choice.
 func needsSyncReview(c *gin.Context, info *relaycommon.RelayInfo, cfg operation_setting.ContentSafetySetting) bool {
 	state, ok := common.GetContextKeyType[contentsafety.RiskState](c, constant.ContextKeyContentRiskState)
 	if !ok {
@@ -257,12 +297,15 @@ func needsSyncReview(c *gin.Context, info *relaycommon.RelayInfo, cfg operation_
 	if cfg.SyncMinTrustScore > 0 && state.TrustScore < cfg.SyncMinTrustScore {
 		return true
 	}
-	return contentsafety.SyncForced(c.Request.Context(), info.UserId)
+	return false
 }
 
 // rejectCachedOrOversized stops a synchronously reviewed request that the
-// cache already judged unsafe, or that carries more new text than one review
-// covers, before anything is reserved.
+// cache already judged unsafe before anything is reserved. Under finite
+// review capacity, non-restricted accounts still review up to max_units
+// highest-priority pieces synchronously instead of failing closed with
+// too_many_units; only restricted accounts (confirmed high-risk offenders)
+// reject oversized unreviewed requests.
 func rejectCachedOrOversized(c *gin.Context, info *relaycommon.RelayInfo, plan *contentReviewPlan) *types.NewAPIError {
 	cfg := plan.cfg
 	for _, hit := range plan.flagged {
@@ -277,6 +320,10 @@ func rejectCachedOrOversized(c *gin.Context, info *relaycommon.RelayInfo, plan *
 		return rejectContent(c, types.ErrorCodeContentReviewRejected, http.StatusBadRequest, i18n.MsgContentSafetyRejected)
 	}
 	if plan.truncated == 0 {
+		return nil
+	}
+	state, ok := common.GetContextKeyType[contentsafety.RiskState](c, constant.ContextKeyContentRiskState)
+	if !ok || state.Level(plan.startedAt, contentsafety.RiskThresholds(cfg)) != model.RiskLevelRestrict {
 		return nil
 	}
 	entry := contentSafetyLogEntry(c, info)
@@ -451,7 +498,7 @@ func EnforceContentSafety(c *gin.Context, info *relaycommon.RelayInfo) *types.Ne
 			if apiErr := reviewSynchronously(c, info, plan); apiErr != nil {
 				return apiErr
 			}
-		} else if plan.mode != model.ContentSafetyModeSync && (len(plan.pending) > 0 || len(plan.extra) > 0 || plan.truncated > 0) {
+		} else if plan.mode != model.ContentSafetyModeSync && (len(plan.pending) > 0 || len(plan.extra) > 0) {
 			queueContentReview(c, info, plan)
 		}
 	}
@@ -481,7 +528,8 @@ func EnforceContentSafetyText(c *gin.Context, info *relaycommon.RelayInfo, text 
 func reviewSynchronously(c *gin.Context, info *relaycommon.RelayInfo, plan *contentReviewPlan) *types.NewAPIError {
 	cfg := plan.cfg
 	entry := contentSafetyLogEntry(c, info)
-	entry.Mode, entry.ReviewModel, entry.UnitCount = model.ContentSafetyModeSync, cfg.ReviewModel, len(plan.pending)
+	entry.Mode, entry.ReviewModel = model.ContentSafetyModeSync, cfg.ReviewModel
+	entry.UnitCount, entry.Truncated = len(plan.pending)+plan.truncated, plan.truncated > 0
 	if !contentsafety.AllowReview(c.Request.Context(), info.UserId, cfg.ReviewRateLimitPerMinute, len(plan.pending)) {
 		entry.Decision, entry.FailureReason = model.ContentSafetyDecisionReviewFailed, model.ContentSafetyFailureRateLimited
 		entry.FailureDetail = fmt.Sprintf("the account is over %d synchronous review pieces per minute", cfg.ReviewRateLimitPerMinute)
@@ -566,12 +614,10 @@ func interruptedReviewDetail(parent context.Context, timeoutSeconds int, last st
 }
 
 // queueContentReview hands the pending units to the background reviewers.
-// An account over its queue quota or its share of the queue, or a full
-// queue, is recorded. So is a request with unread units and nothing new to
-// queue among the units read. When reviews are enforced, any of these, or
-// unread units, has the account's next requests reviewed synchronously, so
-// neither flooding the queue nor padding every request with new filler
-// keeps a message from being reviewed.
+// Under finite review capacity, high-trust normal accounts always proceed
+// immediately: if a request exceeds the per-account background rate cap or
+// the queue is full, excess work is shed and logged without blocking the
+// request or forcing synchronous pre-review.
 func queueContentReview(c *gin.Context, info *relaycommon.RelayInfo, plan *contentReviewPlan) {
 	cfg := plan.cfg
 	// The shadow review budget counts every piece a sampled shadow review
@@ -587,17 +633,19 @@ func queueContentReview(c *gin.Context, info *relaycommon.RelayInfo, plan *conte
 		}
 	}
 	plan.extra = nil
-	if len(plan.pending) == 0 && plan.truncated == 0 {
+	if len(plan.pending) == 0 {
 		return
+	}
+	if plan.mode == model.ContentSafetyModeAsync && len(plan.pending) > cfg.AsyncRatePerMinute {
+		plan.truncated += len(plan.pending) - cfg.AsyncRatePerMinute
+		plan.pending = selectPriorityUnits(plan.pending, cfg.AsyncRatePerMinute)
+		sampled = len(plan.pending)
 	}
 	entry := contentSafetyLogEntry(c, info)
 	entry.Mode, entry.ReviewModel = plan.mode, cfg.ReviewModel
 	entry.UnitCount, entry.Truncated = len(plan.pending)+plan.truncated, plan.truncated > 0
 	failure, detail := "", ""
 	switch {
-	case len(plan.pending) == 0:
-		failure = model.ContentSafetyFailureTooManyUnits
-		detail = fmt.Sprintf("%d new pieces beyond the review limits were left unreviewed", plan.truncated)
 	case !contentsafety.AllowEnqueue(c.Request.Context(), info.UserId, cfg.AsyncRatePerMinute, sampled):
 		failure = model.ContentSafetyFailureRateLimited
 		detail = fmt.Sprintf("the account is over %d background review pieces per minute", cfg.AsyncRatePerMinute)
@@ -614,9 +662,6 @@ func queueContentReview(c *gin.Context, info *relaycommon.RelayInfo, plan *conte
 			failure, detail = model.ContentSafetyFailureQueueFull, err.Error()
 		}
 	}
-	if plan.mode == model.ContentSafetyModeAsync && (failure != "" || plan.truncated > 0) {
-		contentsafety.ForceSync(info.UserId)
-	}
 	if failure == "" {
 		return
 	}
@@ -625,7 +670,8 @@ func queueContentReview(c *gin.Context, info *relaycommon.RelayInfo, plan *conte
 }
 
 // reviewInBackground reviews queued units one after another, each within the
-// review timeout of the plan, and records the outcome.
+// review timeout of the plan, and records the outcome. Truncated units past
+// max_units are capacity-bounded and never add synthetic risk points.
 func reviewInBackground(entry model.ContentSafetyLog, plan *contentReviewPlan) {
 	cfg := plan.cfg
 	reviews := make([]unitReview, 0, len(plan.pending))
@@ -641,11 +687,7 @@ func reviewInBackground(entry model.ContentSafetyLog, plan *contentReviewPlan) {
 	}
 	storeVerdicts(reviews, cfg.CacheTTLSeconds)
 	entry, categories, snippets := summarizeReviews(entry, reviews)
-	verdicts := riskVerdicts(reviews)
-	if len(plan.skipped) > 0 {
-		verdicts = append(verdicts, unreviewedRiskVerdict(plan.skipped))
-	}
-	recordScoredReview(entry, categories, snippets, cfg, plan.startedAt, verdicts)
+	recordScoredReview(entry, categories, snippets, cfg, plan.startedAt, riskVerdicts(reviews))
 }
 
 // reviewUnit reviews unit on the review channels and, when an escalation

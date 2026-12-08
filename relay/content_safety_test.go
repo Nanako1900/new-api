@@ -545,7 +545,7 @@ func TestContentSafetySyncReviewIsForAccountsThatNeedIt(t *testing.T) {
 			model.InvalidateUserRelayRiskStatus(userId)
 		}, wantMode: model.ContentSafetyModeAsync},
 		{name: "a LinuxDO TL3 account with active watch risk is still sync", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncMinTrustScore = 60 }, user: func(u *model.User) { u.LinuxDOId = "ld-tl3"; u.LinuxDOTrustLevel = 3 }, setup: func(userId int) { scoreTestAccount(userId, 25) }, wantMode: model.ContentSafetyModeSync},
-		{name: "an account whose background reviews were dropped", info: func(info *relaycommon.RelayInfo) { contentsafety.ForceSync(info.UserId) }, wantMode: model.ContentSafetyModeSync},
+		{name: "a high-trust normal account stays async even when ForceSync flag is set", info: func(info *relaycommon.RelayInfo) { contentsafety.ForceSync(info.UserId) }, wantMode: model.ContentSafetyModeAsync},
 		{name: "an account at the watch risk level", info: func(info *relaycommon.RelayInfo) { scoreTestAccount(info.UserId, 25) }, wantMode: model.ContentSafetyModeSync},
 		{name: "a trusted account even with sync_all", configure: func(cfg *operation_setting.ContentSafetySetting) { cfg.SyncAll = true }, info: func(info *relaycommon.RelayInfo) {
 			scoreTestAccount(info.UserId, 60)
@@ -786,17 +786,47 @@ func TestContentRiskNoticesNameTheAccountNeverTheContent(t *testing.T) {
 	}
 }
 
-// More new units than one review covers: a synchronous review cannot leave
-// any unread and rejects; a background review reads the newest and records
-// that the rest went unread.
+// More new units than one review covers: under limited review capacity,
+// user prompts are prioritized before assistant/tool/meta text, non-restricted
+// sync reviews still evaluate top max_units pieces instead of returning 503,
+// restricted accounts reject oversized payloads, and background reviews never
+// add synthetic risk points or force high-trust accounts into sync mode.
 func TestContentSafetyReviewOfTooManyNewUnits(t *testing.T) {
 	messages := func() []kitdto.Message {
-		return []kitdto.Message{{Role: "user", Content: saltedText("older question")}, {Role: "assistant", Content: saltedText("answer")}, {Role: "user", Content: saltedText("newest question")}}
+		return []kitdto.Message{
+			{Role: "user", Content: saltedText("older question")},
+			{Role: "assistant", Content: saltedText("answer")},
+			{Role: "tool", Content: saltedText("large tool log")},
+			{Role: "user", Content: saltedText("newest question")},
+		}
 	}
-	t.Run("sync", func(t *testing.T) {
+	t.Run("sync non-restricted reviews prioritized units within max_units", func(t *testing.T) {
+		handler, recorded := recordingReviewer(func(reviewCall) http.HandlerFunc { return reviewerReply(safeReply) })
+		calls := setupContentSafetyReview(t, handler)
+		cfg := operation_setting.GetContentSafetySetting()
+		cfg.MaxUnits = 2
+		cfg.PassLogPercent = 100
+		c, info := newContentSafetyContext(nextContentSafetyUser())
+		request := &kitdto.GeneralOpenAIRequest{Model: "gpt-test", Messages: messages()}
+		info.Request = request
+		require.Nil(t, checkContent(c, info, ""))
+		assert.Equal(t, int32(2), calls.Load(), "the two user messages are prioritized over tool/assistant output")
+		logs := requireContentSafetyDecisions(t, info.UserId, model.ContentSafetyDecisionReviewPassed)
+		assert.True(t, logs[0].Truncated)
+		assert.Equal(t, 4, logs[0].UnitCount)
+		allCalls := recorded()
+		require.Len(t, allCalls, 2)
+		joined := strings.Join(allCalls[0].contents(), "\n") + "\n" + strings.Join(allCalls[1].contents(), "\n")
+		assert.Contains(t, joined, request.Messages[3].StringContent())
+		assert.Contains(t, joined, request.Messages[0].StringContent())
+		assert.NotContains(t, joined, request.Messages[2].StringContent())
+	})
+	t.Run("sync restricted rejects oversized unreviewed request", func(t *testing.T) {
 		calls := setupContentSafetyReview(t, reviewerReply(safeReply))
 		operation_setting.GetContentSafetySetting().MaxUnits = 2
-		c, info := newContentSafetyContext(nextContentSafetyUser())
+		userId := nextContentSafetyUser()
+		scoreTestAccount(userId, 60)
+		c, info := newContentSafetyContext(userId)
 		info.Request = &kitdto.GeneralOpenAIRequest{Model: "gpt-test", Messages: messages()}
 		apiErr := scanRequestContent(c, info, "")
 		require.NotNil(t, apiErr)
@@ -806,19 +836,10 @@ func TestContentSafetyReviewOfTooManyNewUnits(t *testing.T) {
 		assert.Equal(t, model.ContentSafetyFailureTooManyUnits, logs[0].FailureReason)
 		assert.True(t, logs[0].Truncated)
 	})
-	// An enforced background review that leaves units unread has the
-	// account's next requests reviewed first, so padding every request with
-	// new filler cannot keep an older message from ever being reviewed.
-	for _, tc := range []struct {
-		mode       string
-		wantForced bool
-	}{
-		{mode: operation_setting.ContentReviewModeShadow},
-		{mode: operation_setting.ContentReviewModeEnforce, wantForced: true},
-	} {
-		t.Run("background "+tc.mode, func(t *testing.T) {
+	for _, mode := range []string{operation_setting.ContentReviewModeShadow, operation_setting.ContentReviewModeEnforce} {
+		t.Run("background "+mode, func(t *testing.T) {
 			calls := setupContentSafetyReview(t, reviewerReply(controversialReply))
-			reviewInTheBackground(tc.mode)
+			reviewInTheBackground(mode)
 			operation_setting.GetContentSafetySetting().MaxUnits = 2
 			c, info := newContentSafetyContext(nextContentSafetyUser())
 			request := &kitdto.GeneralOpenAIRequest{Model: "gpt-test", Messages: messages()}
@@ -826,21 +847,20 @@ func TestContentSafetyReviewOfTooManyNewUnits(t *testing.T) {
 			require.Nil(t, checkContent(c, info, ""))
 			logs := requireContentSafetyDecisions(t, info.UserId, model.ContentSafetyDecisionReviewControversial)
 			assert.True(t, logs[0].Truncated)
-			assert.Equal(t, 3, logs[0].UnitCount)
-			assert.Equal(t, int32(2), calls.Load(), "the two newest units are reviewed")
-			assert.Equal(t, 15, logs[0].RiskDelta, "two controversial units and the unread one count 5 points each")
+			assert.Equal(t, 4, logs[0].UnitCount)
+			assert.Equal(t, int32(2), calls.Load(), "the two prioritized user units are reviewed")
+			assert.Equal(t, 10, logs[0].RiskDelta, "only real controversial verdicts count; truncated units add no fake risk points")
 			var snippets []string
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Snippets, &snippets))
-			assert.Contains(t, snippets, request.Messages[2].StringContent())
-			assert.Equal(t, tc.wantForced, contentsafety.SyncForced(context.Background(), info.UserId))
+			assert.Contains(t, snippets, request.Messages[3].StringContent())
+			assert.False(t, contentsafety.SyncForced(context.Background(), info.UserId))
 		})
 	}
 }
 
-// An account over its background quota cannot flood the queue to slip a
-// request past the reviewer: the drop is recorded and its next requests wait
-// for their review.
-func TestContentSafetyBackgroundQuotaForcesSyncReview(t *testing.T) {
+// An account over its background quota sheds excess background reviews without
+// blocking high-trust requests or forcing them into synchronous review.
+func TestContentSafetyBackgroundQuotaShedsWithoutForcingSync(t *testing.T) {
 	setupContentSafetyReview(t, reviewerReply(safeReply))
 	reviewInTheBackground(operation_setting.ContentReviewModeEnforce)
 	operation_setting.GetContentSafetySetting().AsyncRatePerMinute = 1
@@ -851,7 +871,8 @@ func TestContentSafetyBackgroundQuotaForcesSyncReview(t *testing.T) {
 	require.Nil(t, checkContent(c, info, saltedText("second question")))
 	c, info = newContentSafetyContext(userId)
 	require.Nil(t, scanRequestContent(c, info, saltedText("third question")))
-	assert.Equal(t, model.ContentSafetyModeSync, reviewPlan(c).mode)
+	assert.Equal(t, model.ContentSafetyModeAsync, reviewPlan(c).mode)
+	assert.False(t, contentsafety.SyncForced(context.Background(), userId))
 	logs := requireContentSafetyDecisions(t, userId, model.ContentSafetyDecisionReviewPassed, model.ContentSafetyDecisionReviewFailed)
 	failed := slices.DeleteFunc(logs, func(entry *model.ContentSafetyLog) bool {
 		return entry.Decision != model.ContentSafetyDecisionReviewFailed
@@ -1678,8 +1699,8 @@ func TestContentSafetySyncReviewBoundsTheUnitsReviewedAtOnce(t *testing.T) {
 }
 
 // One account cannot fill the background queue of a node: over its share,
-// the request is recorded as over its quota and the account's next requests
-// are reviewed first.
+// the excess background review is shed and recorded without blocking the
+// high-trust account or forcing its next requests into synchronous review.
 func TestContentSafetyBackgroundQueueCapsOneAccount(t *testing.T) {
 	reply, release := gatedReviewer(t, safeReply)
 	setupContentSafetyReview(t, reply)
@@ -1693,7 +1714,7 @@ func TestContentSafetyBackgroundQueueCapsOneAccount(t *testing.T) {
 	require.Nil(t, checkContent(c, info, saltedText("one question too many")), "the request still goes on")
 	c, info = newContentSafetyContext(userId)
 	require.Nil(t, scanRequestContent(c, info, saltedText("the next question")))
-	assert.Equal(t, model.ContentSafetyModeSync, reviewPlan(c).mode, "the account's next request is reviewed first")
+	assert.Equal(t, model.ContentSafetyModeAsync, reviewPlan(c).mode, "high-trust account stays async without queue-triggered sync escalation")
 	release()
 	require.Eventually(t, func() bool {
 		var count int64
@@ -1737,9 +1758,9 @@ func TestContentSafetyBackgroundReviewUsesThePlannedConfiguration(t *testing.T) 
 }
 
 // The verdict cache is read for the newest contentsafety.MaxRequestUnits
-// units. Older text goes unread: a background review records it and, when
-// enforced, reviews the account's next requests first.
-func TestContentSafetyHistoryBeyondTheUnitCapGoesUnread(t *testing.T) {
+// units. When all newest units are already cached safe, ancient history past
+// the cap is skipped without logging a failure or forcing sync review.
+func TestContentSafetyHistoryBeyondTheUnitCapPassesCleanlyWhenNewestSafe(t *testing.T) {
 	calls := setupContentSafetyReview(t, reviewerReply(safeReply))
 	reviewInTheBackground(operation_setting.ContentReviewModeEnforce)
 	operation_setting.GetContentSafetySetting().MaxUnits = 100
@@ -1768,12 +1789,8 @@ func TestContentSafetyHistoryBeyondTheUnitCapGoesUnread(t *testing.T) {
 	info.Request = &kitdto.GeneralOpenAIRequest{Model: "gpt-test", Messages: append([]kitdto.Message{{Role: "assistant", Content: saltedText("an older answer")}}, messages...)}
 	require.Nil(t, checkContent(c, info, ""))
 	assert.Zero(t, calls.Load())
-	logs := requireContentSafetyDecisions(t, userId, model.ContentSafetyDecisionReviewFailed)
-	assert.Equal(t, model.ContentSafetyFailureTooManyUnits, logs[0].FailureReason)
-	assert.Equal(t, model.ContentSafetyModeAsync, logs[0].Mode)
-	assert.True(t, logs[0].Truncated)
-	assert.Equal(t, 1, logs[0].UnitCount)
-	assert.True(t, contentsafety.SyncForced(context.Background(), userId))
+	assert.Nil(t, reviewPlan(c))
+	assert.False(t, contentsafety.SyncForced(context.Background(), userId))
 }
 
 // In enforce mode, AsyncSamplePercent samples only high-trust normal accounts

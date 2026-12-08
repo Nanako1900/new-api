@@ -335,6 +335,7 @@ describe('risk profile list', () => {
     expect(
       within(dialog).getByText('5. Registration trust score threshold')
     ).toBeVisible()
+    expect(within(dialog).getByText('Sample rate: 25%')).toBeVisible()
     expect(within(dialog).getByText('Matched')).toBeVisible()
   })
 

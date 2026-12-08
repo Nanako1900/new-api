@@ -1186,7 +1186,7 @@ export const STATIC_I18N_KEYS = [
   'Content risk block gate',
   'Runtime risk escalation (watch / restrict)',
   'Registration trust score threshold',
-  'Forced sync policy (all / group / queue)',
+  'Forced sync policy (all / group)',
   'Default high-trust async review',
   'Passed',
 ] as const

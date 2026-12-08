@@ -91,7 +91,7 @@ function getTransitionGuidance(
       )
     case 'sync_policy':
       return t(
-        'Synchronous 100% review is active because of global sync_all, synced user group, or recent background review overflow.'
+        'Synchronous 100% review is active because of global sync_all or a synced user group.'
       )
     case 'async_probation':
       return t(
@@ -144,11 +144,16 @@ function getStepDetail(
         min: formatNumber(policy?.sync_min_trust_score ?? 60, locale),
       })
     case 'sync_policy_gate':
+      if (policy?.sync_all) return t('Global sync all enabled')
       return t('Group: {{group}}', { group: profile.user_group || 'default' })
-    case 'async_path':
+    case 'async_path': {
+      const asyncSample = profile.in_probation
+        ? 100
+        : (policy?.async_sample_percent ?? profile.review_sample_percent ?? 100)
       return t('Sample rate: {{percent}}%', {
-        percent: formatNumber(profile.review_sample_percent ?? 100, locale),
+        percent: formatNumber(asyncSample, locale),
       })
+    }
     default:
       return ''
   }

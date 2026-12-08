@@ -94,6 +94,6 @@ export const DECISION_STEP_LABEL_KEYS: Record<string, string> = {
   blocked_gate: 'Content risk block gate',
   risk_escalation: 'Runtime risk escalation (watch / restrict)',
   low_trust_gate: 'Registration trust score threshold',
-  sync_policy_gate: 'Forced sync policy (all / group / queue)',
+  sync_policy_gate: 'Forced sync policy (all / group)',
   async_path: 'Default high-trust async review',
 }

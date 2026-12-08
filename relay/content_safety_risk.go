@@ -9,10 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// unreviewedRiskKeyPrefix keeps the keys that score a review left incomplete
-// by max_units apart from the keys of scored verdicts.
-const unreviewedRiskKeyPrefix = "unreviewed:"
-
 // riskVerdicts lists the non-safe verdicts among reviews, a refusal by the
 // review channel included. Reviews that did not conclude score nothing.
 func riskVerdicts(reviews []unitReview) []contentsafety.RiskVerdict {
@@ -35,17 +31,6 @@ func cachedRiskVerdicts(hits []cachedUnit) []contentsafety.RiskVerdict {
 		verdicts[i] = contentsafety.RiskVerdict{Keys: []string{hit.unit.Key}, Unsafe: hit.verdict.Level == contentsafety.LevelUnsafe, Category: hit.verdict.Category}
 	}
 	return verdicts
-}
-
-// unreviewedRiskVerdict scores a background review that left units unread
-// because of max_units as one controversial verdict, counted again only
-// when a unit that was never left unread before is.
-func unreviewedRiskVerdict(skipped []string) contentsafety.RiskVerdict {
-	keys := make([]string, len(skipped))
-	for i, key := range skipped {
-		keys[i] = unreviewedRiskKeyPrefix + key
-	}
-	return contentsafety.RiskVerdict{Keys: keys, Category: "other"}
 }
 
 // recordScoredReview records a review decision as recordReview does, after

@@ -396,7 +396,7 @@ function ReviewOptionFields(props: {
           name='max_units'
           label={t('Maximum pieces per request')}
           description={t(
-            "Most new pieces reviewed per request. A synchronous review with more is rejected; a background review reviews the newest and marks the rest truncated, and when enforced the account's next requests are reviewed before going upstream for 10 minutes."
+            'Most new pieces reviewed per request. Higher-priority roles (user prompts before tool outputs) are reviewed first within this limit; only restricted accounts are rejected when a request exceeds it.'
           )}
         />
         <ReviewNumberField
@@ -413,7 +413,7 @@ function ReviewOptionFields(props: {
           name='async_rate_per_minute'
           label={t('Background reviews per account per minute')}
           description={t(
-            "Each new piece queued counts. Over this, the account's next requests are reviewed before going upstream for 10 minutes."
+            'Each new piece queued counts. Excess background reviews beyond this limit are shed without blocking high-trust accounts.'
           )}
         />
         <ReviewNumberField
