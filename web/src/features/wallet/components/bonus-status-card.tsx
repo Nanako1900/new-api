@@ -16,16 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QrCodeIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Gift, Lock, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { CommunitySupportDialog } from '@/components/community-support-dialog'
 import { ErrorState } from '@/components/error-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useCommunitySupportEnabled } from '@/hooks/use-community-support-enabled'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -85,6 +89,7 @@ export function BonusStatusCard() {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const navigate = useNavigate()
   const accountId = useAuthStore((state) => state.auth.user?.id)
+  const communitySupportEnabled = useCommunitySupportEnabled()
 
   const query = useQuery({
     queryKey: ['user-bonuses', accountId],
@@ -158,7 +163,7 @@ export function BonusStatusCard() {
                 <div className='flex flex-wrap gap-2'>
                   <Button
                     size='sm'
-                    onClick={() => void navigate({ to: '/profile' })}
+                    onClick={() => void navigate({ to: '/security' })}
                   >
                     {t('Bind LinuxDO to Unlock')}
                   </Button>
@@ -183,6 +188,12 @@ export function BonusStatusCard() {
                     )
                   : null
 
+              const showJoinGroupQR =
+                grant.benefit_type === 'join_group' &&
+                communitySupportEnabled &&
+                (grant.status === 'not_claimed' ||
+                  grant.status === 'pending_unlock')
+
               let claimHint: string | null = null
               if (grant.status === 'not_claimed') {
                 switch (grant.benefit_type) {
@@ -203,9 +214,13 @@ export function BonusStatusCard() {
                     )
                     break
                   case 'join_group':
-                    claimHint = t(
-                      'Join the community group to claim via activity code or User ID'
-                    )
+                    claimHint = showJoinGroupQR
+                      ? t(
+                          'Click to view the group QR code and claim after joining'
+                        )
+                      : t(
+                          'Join the community group to claim via activity code or User ID'
+                        )
                     break
                 }
               }
@@ -216,11 +231,8 @@ export function BonusStatusCard() {
                 !overview.has_linuxdo &&
                 overview.pending_total_quota === 0
 
-              return (
-                <div
-                  key={grant.benefit_type}
-                  className='border-border bg-muted/30 flex flex-col justify-between gap-2 rounded-lg border p-3.5'
-                >
+              const cardContent = (
+                <>
                   <div className='flex items-start justify-between gap-2'>
                     <span className='text-sm font-medium'>
                       {t(getBenefitTitleKey(grant.benefit_type))}
@@ -243,17 +255,52 @@ export function BonusStatusCard() {
                         {claimHint}
                       </p>
                     )}
+                    {showJoinGroupQR && (
+                      <span className='text-primary inline-flex items-center gap-1 pt-0.5 text-xs font-medium'>
+                        <HugeiconsIcon
+                          icon={QrCodeIcon}
+                          className='size-3.5'
+                          aria-hidden='true'
+                        />
+                        {t('View group QR code')}
+                      </span>
+                    )}
                     {showLinuxDOBindShortcut && (
                       <Button
                         variant='link'
                         size='sm'
                         className='h-auto p-0 text-xs'
-                        onClick={() => void navigate({ to: '/profile' })}
+                        onClick={() => void navigate({ to: '/security' })}
                       >
                         {t('Go to bind LinuxDO')}
                       </Button>
                     )}
                   </div>
+                </>
+              )
+
+              if (showJoinGroupQR) {
+                return (
+                  <CommunitySupportDialog
+                    key={grant.benefit_type}
+                    trigger={
+                      <button
+                        type='button'
+                        className='border-border bg-muted/30 hover:border-primary/50 hover:bg-muted/50 focus-visible:ring-ring flex cursor-pointer flex-col justify-between gap-2 rounded-lg border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none'
+                      >
+                        {cardContent}
+                      </button>
+                    }
+                  />
+                )
+              }
+
+              return (
+                <div
+                  key={grant.benefit_type}
+                  className='border-border bg-muted/30 flex flex-col justify-between gap-2 rounded-lg border p-3.5'
+                >
+                  {cardContent}
                 </div>
               )
             })}

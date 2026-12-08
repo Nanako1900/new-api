@@ -291,6 +291,35 @@ export interface CampaignRewardGrantResult {
   results: CampaignRewardGrantItem[]
 }
 
+export interface CampaignRewardHistoryItem {
+  id: number
+  user_id: number
+  username: string
+  display_name: string
+  benefit_type: CampaignBenefitType
+  status: string
+  quota: number
+  source: string
+  operator_id: number
+  source_ref: string
+  granted_at: number
+  created_at: number
+}
+
+export interface CampaignRewardHistoryResponse {
+  items: CampaignRewardHistoryItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface GetCampaignRewardHistoryParams {
+  benefit_type?: CampaignBenefitType | ''
+  user_id?: string
+  p?: number
+  page_size?: number
+}
+
 // ============================================================================
 // Dialog Types
 // ============================================================================

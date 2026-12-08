@@ -21,6 +21,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
+import * as communitySupportHook from '@/hooks/use-community-support-enabled'
 import { useAuthStore } from '@/stores/auth-store'
 
 import * as walletApi from '../../api'
@@ -91,6 +92,9 @@ function makeOverview(
 beforeEach(() => {
   vi.restoreAllMocks()
   navigateMock.mockReset()
+  vi.spyOn(communitySupportHook, 'useCommunitySupportEnabled').mockReturnValue(
+    false
+  )
   useAuthStore.setState({
     auth: {
       ...useAuthStore.getState().auth,
@@ -175,7 +179,37 @@ describe('BonusStatusCard', () => {
       name: 'Bind LinuxDO to Unlock',
     })
     await user.click(bindBtn)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/profile' })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/security' })
+  })
+
+  test('opens community group QR code dialog when clicking Community Group Bonus card', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(
+      communitySupportHook,
+      'useCommunitySupportEnabled'
+    ).mockReturnValue(true)
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview({ pending_total_quota: 0 }),
+    })
+
+    renderCard()
+
+    const groupCardButton = await screen.findByRole('button', {
+      name: /Community Group Bonus/i,
+    })
+    expect(
+      screen.getByText(
+        'Click to view the group QR code and claim after joining'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText('View group QR code')).toBeInTheDocument()
+
+    await user.click(groupCardButton)
+
+    expect(await screen.findByText('Community support')).toBeInTheDocument()
+    const qrImg = screen.getByAltText('Group invitation QR code')
+    expect(qrImg.getAttribute('src')).toContain('/api/community/qr-code')
   })
 
   test('shows LinuxDO bind shortcut on unclaimed high-trust card when no pending banner is shown', async () => {
@@ -225,7 +259,7 @@ describe('BonusStatusCard', () => {
     ).toBeInTheDocument()
     const shortcut = screen.getByRole('button', { name: 'Go to bind LinuxDO' })
     await user.click(shortcut)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/profile' })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/security' })
   })
 
   test('hides pending unlock alert for high-trust users with granted bonuses', async () => {

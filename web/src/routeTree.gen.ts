@@ -35,6 +35,7 @@ import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
 import { Route as authMonitorAuthorizeRouteImport } from './routes/(auth)/monitor/authorize'
 import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
+import { Route as AuthenticatedActivityRewardsIndexRouteImport } from './routes/_authenticated/activity-rewards/index'
 import { Route as AuthenticatedCacheSubsidiesIndexRouteImport } from './routes/_authenticated/cache-subsidies/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
@@ -209,6 +210,12 @@ const authUserResetRoute = authUserResetRouteImport.update({
   path: '/user/reset',
   getParentRoute: () => authRouteRoute,
 } as any)
+const AuthenticatedActivityRewardsIndexRoute =
+  AuthenticatedActivityRewardsIndexRouteImport.update({
+    id: '/activity-rewards/',
+    path: '/activity-rewards/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedCacheSubsidiesIndexRoute =
   AuthenticatedCacheSubsidiesIndexRouteImport.update({
     id: '/cache-subsidies/',
@@ -503,6 +510,7 @@ export interface FileRoutesByFullPath {
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/usage-logs/content-risk': typeof AuthenticatedUsageLogsContentRiskRoute
   '/usage-logs/content-safety': typeof AuthenticatedUsageLogsContentSafetyRoute
+  '/activity-rewards/': typeof AuthenticatedActivityRewardsIndexRoute
   '/cache-subsidies/': typeof AuthenticatedCacheSubsidiesIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
@@ -572,6 +580,7 @@ export interface FileRoutesByTo {
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/usage-logs/content-risk': typeof AuthenticatedUsageLogsContentRiskRoute
   '/usage-logs/content-safety': typeof AuthenticatedUsageLogsContentSafetyRoute
+  '/activity-rewards': typeof AuthenticatedActivityRewardsIndexRoute
   '/cache-subsidies': typeof AuthenticatedCacheSubsidiesIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
@@ -645,6 +654,7 @@ export interface FileRoutesById {
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/_authenticated/usage-logs/content-risk': typeof AuthenticatedUsageLogsContentRiskRoute
   '/_authenticated/usage-logs/content-safety': typeof AuthenticatedUsageLogsContentSafetyRoute
+  '/_authenticated/activity-rewards/': typeof AuthenticatedActivityRewardsIndexRoute
   '/_authenticated/cache-subsidies/': typeof AuthenticatedCacheSubsidiesIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
@@ -717,6 +727,7 @@ export interface FileRouteTypes {
     | '/usage-logs/audit'
     | '/usage-logs/content-risk'
     | '/usage-logs/content-safety'
+    | '/activity-rewards/'
     | '/cache-subsidies/'
     | '/channels/'
     | '/dashboard/'
@@ -786,6 +797,7 @@ export interface FileRouteTypes {
     | '/usage-logs/audit'
     | '/usage-logs/content-risk'
     | '/usage-logs/content-safety'
+    | '/activity-rewards'
     | '/cache-subsidies'
     | '/channels'
     | '/dashboard'
@@ -858,6 +870,7 @@ export interface FileRouteTypes {
     | '/_authenticated/usage-logs/audit'
     | '/_authenticated/usage-logs/content-risk'
     | '/_authenticated/usage-logs/content-safety'
+    | '/_authenticated/activity-rewards/'
     | '/_authenticated/cache-subsidies/'
     | '/_authenticated/channels/'
     | '/_authenticated/dashboard/'
@@ -1098,6 +1111,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/user/reset'
       preLoaderRoute: typeof authUserResetRouteImport
       parentRoute: typeof authRouteRoute
+    }
+    '/_authenticated/activity-rewards/': {
+      id: '/_authenticated/activity-rewards/'
+      path: '/activity-rewards'
+      fullPath: '/activity-rewards/'
+      preLoaderRoute: typeof AuthenticatedActivityRewardsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/cache-subsidies/': {
       id: '/_authenticated/cache-subsidies/'
@@ -1512,6 +1532,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
   AuthenticatedUsageLogsContentRiskRoute: typeof AuthenticatedUsageLogsContentRiskRoute
   AuthenticatedUsageLogsContentSafetyRoute: typeof AuthenticatedUsageLogsContentSafetyRoute
+  AuthenticatedActivityRewardsIndexRoute: typeof AuthenticatedActivityRewardsIndexRoute
   AuthenticatedCacheSubsidiesIndexRoute: typeof AuthenticatedCacheSubsidiesIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
@@ -1546,6 +1567,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedUsageLogsContentRiskRoute,
   AuthenticatedUsageLogsContentSafetyRoute:
     AuthenticatedUsageLogsContentSafetyRoute,
+  AuthenticatedActivityRewardsIndexRoute:
+    AuthenticatedActivityRewardsIndexRoute,
   AuthenticatedCacheSubsidiesIndexRoute: AuthenticatedCacheSubsidiesIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,

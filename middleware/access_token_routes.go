@@ -132,6 +132,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/batch_disable":                     accessTokenScopeRule("user:write"),
 	"POST /api/user/campaign_rewards/preview":          accessTokenScopeRule("user:read"),
 	"POST /api/user/campaign_rewards/grant":            accessTokenScopeRule("user:write"),
+	"GET /api/user/campaign_rewards/history":           accessTokenScopeRule("user:read"),
 	"GET /api/user/:id/oauth/bindings":                 accessTokenScopeRule("user:read"),
 	"DELETE /api/user/:id/oauth/bindings/:provider_id": accessTokenScopeRule("user:write"),
 	"DELETE /api/user/:id/bindings/:binding_type":      accessTokenScopeRule("user:write"),

@@ -193,6 +193,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.POST("/batch_disable", middleware.UserCriticalRateLimit("admin-user-batch"), controller.BatchDisableUsers)
 				adminRoute.POST("/campaign_rewards/preview", controller.PreviewCampaignRewards)
 				adminRoute.POST("/campaign_rewards/grant", middleware.UserCriticalRateLimit("admin-user-batch"), controller.GrantCampaignRewards)
+				adminRoute.GET("/campaign_rewards/history", controller.GetCampaignRewardHistory)
 				adminRoute.GET("/:id/oauth/bindings", controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
