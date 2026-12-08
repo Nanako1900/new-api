@@ -160,6 +160,21 @@ type CampaignRewardGrantResult struct {
 	Results            []CampaignRewardGrantItem `json:"results"`
 }
 
+type CampaignRewardHistoryItem struct {
+	ID          int64  `json:"id"`
+	UserID      int    `json:"user_id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	BenefitType string `json:"benefit_type"`
+	Status      string `json:"status"`
+	Quota       int64  `json:"quota"`
+	Source      string `json:"source"`
+	OperatorID  int    `json:"operator_id"`
+	SourceRef   string `json:"source_ref"`
+	GrantedAt   int64  `json:"granted_at"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
 // IsValidCampaignBenefitType reports whether benefitType is an activity bonus
 // eligible for admin batch grant or campaign-scoped redemption codes.
 func IsValidCampaignBenefitType(benefitType string) bool {
@@ -1260,6 +1275,80 @@ func GrantAdminCampaignRewards(operatorID int, benefitType string, userIDs []int
 		})
 	}
 	return result, nil
+}
+
+// GetAdminCampaignRewardHistory lists activity bonus grants (post_reply /
+// join_group) newest-first with optional benefit_type and user_id filters.
+func GetAdminCampaignRewardHistory(benefitType string, userID int, page *common.PageInfo) ([]CampaignRewardHistoryItem, int64, error) {
+	query := DB.Model(&UserBonusGrant{})
+	if benefitType != "" {
+		if !IsValidCampaignBenefitType(benefitType) {
+			return nil, 0, ErrInvalidCampaignBenefitType
+		}
+		query = query.Where("benefit_type = ?", benefitType)
+	} else {
+		query = query.Where("benefit_type IN ?", []string{BenefitTypePostReply, BenefitTypeJoinGroup})
+	}
+	if userID > 0 {
+		query = query.Where("user_id = ?", userID)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []CampaignRewardHistoryItem{}, 0, nil
+	}
+
+	var rows []UserBonusGrant
+	if err := query.Order("created_at desc, id desc").
+		Limit(page.GetPageSize()).
+		Offset(page.GetStartIdx()).
+		Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+
+	userIDs := make([]int, 0, len(rows))
+	for _, r := range rows {
+		userIDs = append(userIDs, r.UserID)
+	}
+	type userMeta struct {
+		Username    string
+		DisplayName string
+	}
+	usersByID := make(map[int]userMeta, len(userIDs))
+	if len(userIDs) > 0 {
+		var users []User
+		if err := DB.Unscoped().Select("id", "username", "display_name").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+			for _, u := range users {
+				usersByID[u.Id] = userMeta{
+					Username:    u.Username,
+					DisplayName: u.DisplayName,
+				}
+			}
+		}
+	}
+
+	items := make([]CampaignRewardHistoryItem, 0, len(rows))
+	for _, r := range rows {
+		meta := usersByID[r.UserID]
+		items = append(items, CampaignRewardHistoryItem{
+			ID:          r.ID,
+			UserID:      r.UserID,
+			Username:    meta.Username,
+			DisplayName: meta.DisplayName,
+			BenefitType: r.BenefitType,
+			Status:      r.Status,
+			Quota:       r.Quota,
+			Source:      r.Source,
+			OperatorID:  r.OperatorID,
+			SourceRef:   r.SourceRef,
+			GrantedAt:   r.GrantedAt,
+			CreatedAt:   r.CreatedAt,
+		})
+	}
+	return items, total, nil
 }
 
 // === PR 3: Cached User Relay Risk Status for ZeroPaidRelayGuard ===

@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -234,4 +235,28 @@ func GrantCampaignRewards(c *gin.Context) {
 		"verification_method":  authorization.Method,
 	})
 	common.ApiSuccess(c, result)
+}
+
+// GetCampaignRewardHistory returns paginated activity reward grants
+// (post_reply / join_group) for the admin activity rewards console.
+func GetCampaignRewardHistory(c *gin.Context) {
+	benefitType := strings.TrimSpace(c.Query("benefit_type"))
+	var userID int
+	if rawUserID := strings.TrimSpace(c.Query("user_id")); rawUserID != "" {
+		parsed, err := strconv.Atoi(strings.TrimPrefix(rawUserID, "#"))
+		if err != nil || parsed <= 0 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		userID = parsed
+	}
+	page := common.GetPageQuery(c)
+	items, total, err := model.GetAdminCampaignRewardHistory(benefitType, userID, page)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	page.SetItems(items)
+	page.SetTotal(int(total))
+	common.ApiSuccess(c, page)
 }

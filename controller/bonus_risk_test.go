@@ -986,6 +986,16 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, 40, customSnap.TrustScore)
 				assert.Equal(t, model.TrustTierT2, customSnap.EffectiveTrustTier)
+
+				// Admin campaign reward history across all dialects.
+				pageInfo := &common.PageInfo{Page: 1, PageSize: 20}
+				histItems, histTotal, err := model.GetAdminCampaignRewardHistory(model.BenefitTypeJoinGroup, 0, pageInfo)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), histTotal)
+				require.Len(t, histItems, 1)
+				assert.Equal(t, invitee.Id, histItems[0].UserID)
+				assert.Equal(t, model.BenefitTypeJoinGroup, histItems[0].BenefitType)
+				assert.Equal(t, invitee.Username, histItems[0].Username)
 			})
 		}
 	}
@@ -1376,6 +1386,54 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	cReplay.Set("session_version", identity.SessionVersion)
 	GrantCampaignRewards(cReplay)
 	assert.Equal(t, http.StatusForbidden, wReplay.Code)
+
+	// Admin campaign reward history HTTP endpoint supports filtering by benefit_type and user_id.
+	wHistAll := httptest.NewRecorder()
+	cHistAll, _ := gin.CreateTestContext(wHistAll)
+	cHistAll.Request = httptest.NewRequest(http.MethodGet, "/api/user/campaign_rewards/history?benefit_type=join_group&p=1&page_size=20", nil)
+	GetCampaignRewardHistory(cHistAll)
+	require.Equal(t, http.StatusOK, wHistAll.Code)
+	var campHistResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int                               `json:"total"`
+			Items []model.CampaignRewardHistoryItem `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wHistAll.Body.Bytes(), &campHistResp))
+	require.True(t, campHistResp.Success)
+	assert.Equal(t, 1, campHistResp.Data.Total)
+	require.Len(t, campHistResp.Data.Items, 1)
+	assert.Equal(t, targetCustomEmailT1.Id, campHistResp.Data.Items[0].UserID)
+	assert.Equal(t, model.BenefitTypeJoinGroup, campHistResp.Data.Items[0].BenefitType)
+	assert.Equal(t, "group welcome", campHistResp.Data.Items[0].SourceRef)
+
+	wHistUser := httptest.NewRecorder()
+	cHistUser, _ := gin.CreateTestContext(wHistUser)
+	cHistUser.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/user/campaign_rewards/history?user_id=%d", targetT2.Id), nil)
+	GetCampaignRewardHistory(cHistUser)
+	require.Equal(t, http.StatusOK, wHistUser.Code)
+	var campHistUserResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int                               `json:"total"`
+			Items []model.CampaignRewardHistoryItem `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wHistUser.Body.Bytes(), &campHistUserResp))
+	require.True(t, campHistUserResp.Success)
+	assert.Equal(t, 1, campHistUserResp.Data.Total)
+	assert.Equal(t, targetT2.Id, campHistUserResp.Data.Items[0].UserID)
+
+	wHistBad := httptest.NewRecorder()
+	cHistBad, _ := gin.CreateTestContext(wHistBad)
+	cHistBad.Request = httptest.NewRequest(http.MethodGet, "/api/user/campaign_rewards/history?user_id=abc", nil)
+	GetCampaignRewardHistory(cHistBad)
+	var badResp struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, json.Unmarshal(wHistBad.Body.Bytes(), &badResp))
+	assert.False(t, badResp.Success)
 
 	// --- 4. Campaign-scoped Redemption Code via controller.TopUp ---
 	ps := operation_setting.GetPaymentSetting()

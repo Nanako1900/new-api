@@ -25,6 +25,7 @@ import {
   FileText,
   FlaskConical,
   Gauge,
+  Gift,
   Key,
   LayoutDashboard,
   ListTodo,
@@ -154,6 +155,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
+          },
+          {
+            title: t('Activity Rewards'),
+            url: '/activity-rewards',
+            icon: Gift,
           },
           {
             title: t('Content Safety Logs'),

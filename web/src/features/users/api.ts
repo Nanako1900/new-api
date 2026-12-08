@@ -40,6 +40,8 @@ import type {
   CampaignRewardRequestPayload,
   CampaignRewardPreviewResult,
   CampaignRewardGrantResult,
+  CampaignRewardHistoryResponse,
+  GetCampaignRewardHistoryParams,
   ApiResponse,
 } from './types'
 
@@ -350,4 +352,32 @@ export async function grantCampaignRewards(
     securityProofConfig(proofToken)
   )
   return res.data
+}
+
+export async function getCampaignRewardHistory(
+  params: GetCampaignRewardHistoryParams
+): Promise<CampaignRewardHistoryResponse> {
+  const queryParams: Record<string, string | number> = {
+    p: params.p ?? 1,
+    page_size: params.page_size ?? 20,
+  }
+  if (params.benefit_type) {
+    queryParams.benefit_type = params.benefit_type
+  }
+  if (params.user_id && params.user_id.trim() !== '') {
+    queryParams.user_id = params.user_id.trim()
+  }
+  const res = await api.get<ApiResponse<CampaignRewardHistoryResponse>>(
+    '/api/user/campaign_rewards/history',
+    { params: queryParams }
+  )
+  requireServerSuccess(res.data)
+  return (
+    res.data.data ?? {
+      items: [],
+      total: 0,
+      page: params.p ?? 1,
+      page_size: params.page_size ?? 20,
+    }
+  )
 }

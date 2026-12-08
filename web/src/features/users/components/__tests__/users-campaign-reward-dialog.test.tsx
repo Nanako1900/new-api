@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { ActivityRewards } from '@/features/activity-rewards'
 import { api } from '@/lib/api'
 
 import { UsersCampaignRewardDialog } from '../users-campaign-reward-dialog'
@@ -198,4 +199,100 @@ it('previews parsed user IDs and submits a step-up verified batch activity rewar
     }),
     expect.anything()
   )
+})
+
+it('renders ActivityRewards page defaulting to Group Join Bonus and loads grant history', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/campaign_rewards/history') {
+      return {
+        data: {
+          success: true,
+          data: {
+            items: [
+              {
+                id: 9,
+                user_id: 2048,
+                username: 'group_member',
+                display_name: 'Group Member',
+                benefit_type: 'join_group',
+                status: 'granted',
+                quota: 300000,
+                source: 'admin_batch',
+                operator_id: 1,
+                source_ref: 'QQ group #1',
+                granted_at: 1700000000,
+                created_at: 1700000000,
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+        },
+      }
+    }
+    return { data: { success: true, data: [] } }
+  })
+
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/user/campaign_rewards/preview') {
+      return {
+        data: {
+          success: true,
+          data: {
+            benefit_type: 'join_group',
+            configured_quota: 300000,
+            override_unlock: false,
+            items: [
+              {
+                user_id: 3001,
+                username: 'newmember',
+                display_name: 'New Member',
+                status: 1,
+                trust_tier: 2,
+                has_linuxdo: false,
+                existing_status: 'not_claimed',
+                predicted_outcome: 'granted',
+                quota: 300000,
+              },
+            ],
+          },
+        },
+      }
+    }
+    throw new Error(`Unexpected POST ${url}`)
+  })
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <ActivityRewards />
+    </QueryClientProvider>
+  )
+
+  expect(await screen.findByText('Issue Activity Rewards')).toBeInTheDocument()
+  expect(await screen.findByText('Group Member')).toBeInTheDocument()
+  expect(screen.getByText('QQ group #1')).toBeInTheDocument()
+  expect(get).toHaveBeenCalledWith(
+    '/api/user/campaign_rewards/history',
+    expect.objectContaining({ params: { p: 1, page_size: 20 } })
+  )
+
+  await user.type(
+    screen.getByLabelText('User IDs (comma, space, or line separated)'),
+    '3001'
+  )
+  await user.click(screen.getByRole('button', { name: 'Preview Eligibility' }))
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/user/campaign_rewards/preview', {
+      benefit_type: 'join_group',
+      user_ids: [3001],
+      override_unlock: false,
+    })
+  )
+  expect(await screen.findByText('New Member')).toBeInTheDocument()
 })
