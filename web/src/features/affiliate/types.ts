@@ -142,9 +142,14 @@ export interface Invitee {
   id: number
   username: string
   display_name: string
+  invited_at?: number
+  is_banned?: boolean
 }
 
-export interface InviteeTopUps extends Pick<Invitee, 'id' | 'display_name'> {
+export interface InviteeTopUps extends Pick<
+  Invitee,
+  'id' | 'display_name' | 'invited_at' | 'is_banned'
+> {
   topup_count: number
   topup_totals: { currency: string; paid_cents: string }[]
   last_settled_at: number | null

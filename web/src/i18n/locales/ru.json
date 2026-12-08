@@ -4128,6 +4128,7 @@
     "Invite Info": "Информация о приглашении",
     "Invited": "Приглашен",
     "Invited {{count}} users": "Приглашено: {{count}}",
+    "Invited at": "Время приглашения",
     "Invited by user ID": "Приглашен пользователем с ID",
     "Invited by: {{inviter}}": "Пригласил: {{inviter}}",
     "Invited users": "Приглашённые пользователи",

@@ -4128,6 +4128,7 @@
     "Invite Info": "邀请信息",
     "Invited": "已邀请",
     "Invited {{count}} users": "邀请 {{count}} 人",
+    "Invited at": "邀请成功时间",
     "Invited by user ID": "由用户 ID 邀请",
     "Invited by: {{inviter}}": "我的邀请人：{{inviter}}",
     "Invited users": "被邀请用户",

@@ -76,6 +76,8 @@ type AffiliateInvitee struct {
 	ID          int    `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
+	InvitedAt   int64  `json:"invited_at"`
+	IsBanned    bool   `json:"is_banned"`
 }
 
 type AffiliateTopUpTotal struct {
@@ -86,6 +88,8 @@ type AffiliateTopUpTotal struct {
 type AffiliateInviteeTopUps struct {
 	ID            int                   `json:"id"`
 	DisplayName   string                `json:"display_name"`
+	InvitedAt     int64                 `json:"invited_at"`
+	IsBanned      bool                  `json:"is_banned"`
 	TopUpCount    int64                 `json:"topup_count"`
 	TopUpTotals   []AffiliateTopUpTotal `json:"topup_totals"`
 	LastSettledAt *int64                `json:"last_settled_at"`
@@ -884,16 +888,90 @@ func GetAffiliateInvitees(inviterID int, page *common.PageInfo) ([]AffiliateInvi
 	page.PageSize = min(max(1, page.PageSize), 100)
 	invitees := make([]AffiliateInvitee, 0)
 	var total int64
-	query := DB.Model(&User{}).Where("inviter_id = ?", inviterID)
-	if err := query.Count(&total).Error; err != nil {
+	if err := DB.Model(&User{}).Where("inviter_id = ?", inviterID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	if total == 0 || int64(page.Page-1) > (total-1)/int64(page.PageSize) {
 		return invitees, total, nil
 	}
-	err := query.Select("id", "username", "display_name").Order("id desc").
-		Offset(page.GetStartIdx()).Limit(page.PageSize).Find(&invitees).Error
-	return invitees, total, err
+
+	type inviteeRow struct {
+		ID           int    `gorm:"column:id"`
+		Username     string `gorm:"column:username"`
+		DisplayName  string `gorm:"column:display_name"`
+		CreatedAt    int64  `gorm:"column:created_at"`
+		IsBannedFlag int    `gorm:"column:is_banned_flag"`
+	}
+	var rows []inviteeRow
+	listQuery := DB.Model(&User{}).Where("users.inviter_id = ?", inviterID)
+	if DB.Migrator().HasTable(&UserRiskProfile{}) {
+		listQuery = listQuery.
+			Joins("LEFT JOIN user_risk_profiles ON user_risk_profiles.user_id = users.id").
+			Select(
+				"users.id, users.username, users.display_name, users.created_at, CASE WHEN users.status = ? OR user_risk_profiles.blocked = ? THEN 1 ELSE 0 END AS is_banned_flag",
+				common.UserStatusDisabled, true,
+			).
+			Clauses(clause.OrderBy{Expression: clause.Expr{
+				SQL:  "CASE WHEN users.status = ? OR user_risk_profiles.blocked = ? THEN 1 ELSE 0 END ASC, users.id DESC",
+				Vars: []any{common.UserStatusDisabled, true},
+			}})
+	} else {
+		listQuery = listQuery.
+			Select(
+				"users.id, users.username, users.display_name, users.created_at, CASE WHEN users.status = ? THEN 1 ELSE 0 END AS is_banned_flag",
+				common.UserStatusDisabled,
+			).
+			Clauses(clause.OrderBy{Expression: clause.Expr{
+				SQL:  "CASE WHEN users.status = ? THEN 1 ELSE 0 END ASC, users.id DESC",
+				Vars: []any{common.UserStatusDisabled},
+			}})
+	}
+	if err := listQuery.Offset(page.GetStartIdx()).Limit(page.PageSize).Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(rows) == 0 {
+		return invitees, total, nil
+	}
+
+	userIDs := make([]int, len(rows))
+	for i, row := range rows {
+		userIDs[i] = row.ID
+	}
+	invitedAtByUser := make(map[int]int64, len(rows))
+	if DB.Migrator().HasTable(&AffiliateChange{}) {
+		var changeRows []struct {
+			UserID    int   `gorm:"column:user_id"`
+			InvitedAt int64 `gorm:"column:invited_at"`
+		}
+		if err := DB.Model(&AffiliateChange{}).
+			Select("user_id, MAX(created_at) AS invited_at").
+			Where("user_id IN ? AND new_inviter = ? AND old_inviter <> ?", userIDs, inviterID, inviterID).
+			Group("user_id").
+			Scan(&changeRows).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, row := range changeRows {
+			if row.InvitedAt > 0 {
+				invitedAtByUser[row.UserID] = row.InvitedAt
+			}
+		}
+	}
+
+	invitees = make([]AffiliateInvitee, len(rows))
+	for i, row := range rows {
+		invitedAt := invitedAtByUser[row.ID]
+		if invitedAt <= 0 {
+			invitedAt = row.CreatedAt
+		}
+		invitees[i] = AffiliateInvitee{
+			ID:          row.ID,
+			Username:    row.Username,
+			DisplayName: row.DisplayName,
+			InvitedAt:   invitedAt,
+			IsBanned:    row.IsBannedFlag != 0,
+		}
+	}
+	return invitees, total, nil
 }
 
 func GetAffiliateInviteeTopUps(inviterID int, page *common.PageInfo) ([]AffiliateInviteeTopUps, int64, error) {
@@ -911,6 +989,8 @@ func GetAffiliateInviteeTopUps(inviterID int, page *common.PageInfo) ([]Affiliat
 		result[i] = AffiliateInviteeTopUps{
 			ID:          invitee.ID,
 			DisplayName: affiliateDisplayName(invitee.DisplayName, invitee.Username),
+			InvitedAt:   invitee.InvitedAt,
+			IsBanned:    invitee.IsBanned,
 			TopUpTotals: []AffiliateTopUpTotal{},
 		}
 		buyerIDs[i] = invitee.ID

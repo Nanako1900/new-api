@@ -4128,6 +4128,7 @@
     "Invite Info": "招待情報",
     "Invited": "招待済み",
     "Invited {{count}} users": "招待 {{count}} 人",
+    "Invited at": "招待日時",
     "Invited by user ID": "ユーザーIDによる招待",
     "Invited by: {{inviter}}": "招待者：{{inviter}}",
     "Invited users": "紹介したユーザー",

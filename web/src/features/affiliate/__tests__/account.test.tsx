@@ -143,6 +143,8 @@ it('lists invitees with exact totals per currency and paginates non-qualifying i
   const paidInvitee: InviteeTopUps = {
     id: 4,
     display_name: 'Visible buyer',
+    invited_at: new Date(2025, 0, 10, 9, 15).getTime() / 1000,
+    is_banned: false,
     topup_count: 3,
     topup_totals: [
       { currency: 'CNY', paid_cents: '525' },
@@ -153,6 +155,8 @@ it('lists invitees with exact totals per currency and paginates non-qualifying i
   const otherInvitee: InviteeTopUps = {
     id: 3,
     display_name: 'Other invitee',
+    invited_at: 0,
+    is_banned: true,
     topup_count: 0,
     topup_totals: [],
     last_settled_at: null,
@@ -177,18 +181,32 @@ it('lists invitees with exact totals per currency and paginates non-qualifying i
   const invitees = within(
     await screen.findByRole('table', { name: 'Invited users' })
   )
+  const headers = invitees.getAllByRole('columnheader')
+  const remarkIndex = headers.findIndex(
+    (header) => header.textContent === 'Remark'
+  )
+  expect(
+    invitees.getByRole('columnheader', { name: 'Invited at' })
+  ).toBeVisible()
+  expect(remarkIndex).toBeGreaterThan(-1)
   const row = within(invitees.getByRole('row', { name: /Visible buyer/ }))
+  expect(row.getByText('2025-01-10 09:15:00')).toBeVisible()
   expect(row.getByRole('cell', { name: '3' })).toBeVisible()
   expect(row.getByText('CNY 5.25')).toBeVisible()
   expect(row.getByText('GBP 90,071,992,547,410.01')).toBeVisible()
   expect(row.getByText('2025-02-05 12:30:00')).toBeVisible()
+  expect(row.getAllByRole('cell')[remarkIndex]).toHaveTextContent('')
   expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
   await userEvent.click(screen.getByRole('button', { name: 'Next' }))
   const otherRow = within(
     await screen.findByRole('row', { name: /Other invitee/ })
   )
+  expect(otherRow.getByText('Other invitee')).toHaveClass('line-through')
   expect(otherRow.getByRole('cell', { name: '0' })).toBeVisible()
   expect(otherRow.getByText('No eligible recharges yet')).toBeVisible()
+  expect(otherRow.getAllByRole('cell')[remarkIndex]).toHaveTextContent(
+    'Blocked'
+  )
   expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   expect(get).toHaveBeenCalledWith('/api/user/affiliate/invitees', {
     params: { p: 2, page_size: 10 },

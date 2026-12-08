@@ -4128,6 +4128,7 @@
     "Invite Info": "Informations sur l'invitation",
     "Invited": "Invité",
     "Invited {{count}} users": "{{count}} invitations",
+    "Invited at": "Invité le",
     "Invited by user ID": "Invité par l'ID utilisateur",
     "Invited by: {{inviter}}": "Parrainé par : {{inviter}}",
     "Invited users": "Utilisateurs parrainés",
