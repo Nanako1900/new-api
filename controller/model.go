@@ -307,11 +307,18 @@ func ListModels(c *gin.Context, modelType int) {
 			"nextPageToken": nil,
 		})
 	default:
-		c.JSON(200, gin.H{
+		response := gin.H{
 			"success": true,
 			"data":    userOpenAiModels,
 			"object":  "list",
-		})
+		}
+		// Codex asks for its model catalog with ?client_version=...
+		if c.Query("client_version") != "" {
+			if catalog := codexGeminiModelCatalog(userModelNames); len(catalog) > 0 {
+				response["models"] = catalog
+			}
+		}
+		c.JSON(200, response)
 	}
 }
 
