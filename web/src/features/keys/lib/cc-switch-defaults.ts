@@ -29,12 +29,14 @@ export type CCSwitchModels = Record<string, string>
 const CLAUDE_OPUS = /^claude-opus(?:-(\d{1,2}(?:[-.]\d{1,2})*))?$/
 const CLAUDE_SONNET = /^claude-sonnet(?:-(\d{1,2}(?:[-.]\d{1,2})*))?$/
 const CLAUDE_HAIKU = /^claude-haiku(?:-(\d{1,2}(?:[-.]\d{1,2})*))?$/
-// Codex prefers the newest `sol` tier, then the newest GPT model of any tier.
+// Codex prefers the newest `sol` tier, then the newest GPT model of any tier,
+// then the Gemini default below.
 const GPT_SOL = /^gpt-(\d+(?:\.\d+)*)-sol$/
 /** A GPT chat model with a version and an optional tier: `gpt-6.1-terra`. */
 export const GPT_MODEL = /^gpt-(\d+(?:\.\d+)*)(?:-[a-z]+)?$/
-// Gemini CLI and Antigravity prefer the newest `neon` tier, then the newest
-// Gemini model of any tier (`gemini-4-carbon`, `gemini-3.8-flash`).
+// Gemini CLI and Antigravity, and Codex without a GPT model, prefer the newest
+// `neon` tier, then the newest Gemini model of any tier (`gemini-4-carbon`,
+// `gemini-3.8-flash`).
 const GEMINI_NEON = /^gemini-(\d+(?:\.\d+)*)-neon$/
 const GEMINI_MODEL = /^gemini-(\d+(?:\.\d+)*)(?:-[a-z]+)?$/
 
@@ -73,13 +75,13 @@ export const CC_SWITCH_APPS: readonly CCSwitchApp[] = [
 ]
 
 // The model families each client can run, its own family first. Claude Code
-// speaks the Anthropic API and keeps to Claude models. Codex keeps to GPT and
-// codex models: Gemini models did not work in Codex in testing, so they are
-// not offered. Gemini CLI and the Antigravity CLI speak the Gemini API and
-// keep to Gemini models.
+// speaks the Anthropic API and keeps to Claude models. Codex speaks the
+// OpenAI Responses API, which the gateway also serves from Gemini channels,
+// so it offers Gemini models after its GPT and codex ones. Gemini CLI and the
+// Antigravity CLI speak the Gemini API and keep to Gemini models.
 const APP_MODELS: Record<CCSwitchApp, readonly RegExp[]> = {
   claude: [/^claude-/],
-  codex: [/^(?:gpt|codex)-/],
+  codex: [/^(?:gpt|codex)-/, /^gemini-/],
   gemini: [/^gemini-/],
   agy: [/^gemini-/],
 }
@@ -174,24 +176,25 @@ export function defaultCCSwitchApp(
  * Models a CC Switch import starts with, picked from the user's models so a
  * new model version is chosen without a code change: Claude runs on Opus
  * and fills each family slot with its newest model; Codex runs on the newest
- * GPT `sol` model; Gemini CLI and Antigravity on the newest Gemini `neon`
- * model. A field is empty when no model fits.
+ * GPT `sol` model, or the Gemini default when it has no GPT model; Gemini CLI
+ * and Antigravity on the newest Gemini `neon` model. A field is empty when no
+ * model fits.
  */
 export function defaultCCSwitchModels(
   app: CCSwitchApp,
   models: readonly string[]
 ): CCSwitchModels {
+  const gemini =
+    newestModel(models, GEMINI_NEON) || newestModel(models, GEMINI_MODEL)
   if (app === 'codex') {
     return {
-      model: newestModel(models, GPT_SOL) || newestModel(models, GPT_MODEL),
-    }
-  }
-  if (app === 'gemini' || app === 'agy') {
-    return {
       model:
-        newestModel(models, GEMINI_NEON) || newestModel(models, GEMINI_MODEL),
+        newestModel(models, GPT_SOL) ||
+        newestModel(models, GPT_MODEL) ||
+        gemini,
     }
   }
+  if (app === 'gemini' || app === 'agy') return { model: gemini }
 
   const opus = newestModel(models, CLAUDE_OPUS)
   const sonnet = newestModel(models, CLAUDE_SONNET)

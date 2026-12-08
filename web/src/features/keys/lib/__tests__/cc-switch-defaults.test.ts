@@ -45,7 +45,7 @@ const SITE_MODELS = [
 ]
 
 describe('ccSwitchModelChoices', () => {
-  it('offers Codex its GPT and codex models only, without Gemini models', () => {
+  it('offers Codex its GPT and codex models first, then the Gemini models', () => {
     expect(ccSwitchModelChoices('codex', SITE_MODELS)).toEqual([
       'codex-auto-review',
       'gpt-6-astra',
@@ -54,7 +54,16 @@ describe('ccSwitchModelChoices', () => {
       'gpt-6-sol',
       'gpt-5.6-sol',
       'gpt-3.5-turbo-0125',
+      'gemini-3.8-flash',
+      'gemini-4-carbon',
+      'gemini-4-neon',
     ])
+  })
+
+  it('keeps the Codex default on GPT when Gemini models are offered too', () => {
+    const models = ccSwitchModelChoices('codex', SITE_MODELS)
+
+    expect(defaultCCSwitchModels('codex', models).model).toBe('gpt-6.1-sol')
   })
 
   it('offers Claude Code the Claude models only', () => {
@@ -141,19 +150,20 @@ describe('defaultCCSwitchModels', () => {
     }
   )
 
-  it('leaves Codex empty when the user has only Gemini models', () => {
+  it('falls back to the Gemini neon default for Codex when no GPT model exists', () => {
     expect(
       defaultCCSwitchModels('codex', ['gemini-3.8-flash', 'gemini-4-neon'])
-    ).toEqual({ model: '' })
+    ).toEqual({ model: 'gemini-4-neon' })
   })
 
-  it('falls back to the newest Gemini model when no neon model exists', () => {
-    const models = ['gemini-3.8-flash', 'gemini-4-carbon']
+  it.each(['gemini', 'agy', 'codex'] as const)(
+    'falls back to the newest Gemini model for %s when no neon model exists',
+    (app) => {
+      const models = ['gemini-3.8-flash', 'gemini-4-carbon']
 
-    expect(defaultCCSwitchModels('gemini', models).model).toBe(
-      'gemini-4-carbon'
-    )
-  })
+      expect(defaultCCSwitchModels(app, models).model).toBe('gemini-4-carbon')
+    }
+  )
 
   it('leaves every field empty when the user has no matching models', () => {
     expect(defaultCCSwitchModels('claude', ['sora-2'])).toEqual({
@@ -239,7 +249,7 @@ describe('defaultCCSwitchApp', () => {
     )
   })
 
-  it('picks Gemini CLI rather than Antigravity for Gemini models', () => {
+  it('picks Gemini CLI rather than Codex or Antigravity for Gemini models', () => {
     expect(defaultCCSwitchApp(['gemini-4-neon'])).toBe('gemini')
   })
 

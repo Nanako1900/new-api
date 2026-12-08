@@ -188,7 +188,6 @@ export function CCSwitchDialog(props: Props) {
 
   const app =
     appChoice ?? (available && defaultCCSwitchApp(available)) ?? 'claude'
-  const name = nameEdit ?? APP_CONFIGS[app].defaultName
 
   // Only models of the chosen client's family, so Codex cannot be pointed
   // at a Claude model or the other way round.
@@ -206,6 +205,15 @@ export function CCSwitchDialog(props: Props) {
     () => ({ ...defaultCCSwitchModels(app, choices), ...modelEdits }),
     [app, choices, modelEdits]
   )
+
+  // Codex on a Gemini model gets its own card name, to tell it apart from a
+  // GPT card, and a note on picking Gemini in Codex's model menu.
+  const codexOnGemini = app === 'codex' && models.model.startsWith('gemini-')
+  // The name follows the primary model until the user edits it.
+  const defaultName = codexOnGemini
+    ? 'MeowAPI Codex Gemini'
+    : APP_CONFIGS[app].defaultName
+  const name = nameEdit ?? defaultName
 
   useEffect(() => {
     if (props.open) {
@@ -234,7 +242,7 @@ export function CCSwitchDialog(props: Props) {
     const key = props.tokenKey.startsWith('sk-')
       ? props.tokenKey
       : `sk-${props.tokenKey}`
-    const url = buildCCSwitchURL(app, name, models, key)
+    const url = buildCCSwitchURL(app, name.trim() || defaultName, models, key)
     window.open(url, '_blank')
     if (userId !== undefined) recordImport(userId)
     props.onOpenChange(false)
@@ -326,12 +334,12 @@ export function CCSwitchDialog(props: Props) {
         </div>
 
         <div className='space-y-2'>
-          <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
+          <Label htmlFor='cc-switch-name'>{t('Name (editable)')}</Label>
           <Input
             id='cc-switch-name'
             value={name}
             onChange={(event) => setNameEdit(event.target.value)}
-            placeholder={currentConfig.defaultName}
+            placeholder={defaultName}
           />
         </div>
 
@@ -351,6 +359,27 @@ export function CCSwitchDialog(props: Props) {
               placeholder={t('Select or enter model name')}
               emptyText={t('No models found')}
             />
+            {field.key === 'model' && codexOnGemini && (
+              <div className='text-muted-foreground space-y-1 text-xs'>
+                <p>
+                  {t(
+                    'After importing, quit Codex completely and open it again. Gemini is then in its model menu.'
+                  )}
+                </p>
+                <ul className='list-disc space-y-1 ps-4'>
+                  <li>
+                    {t(
+                      'Signed in to ChatGPT: before importing, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch, or you will be signed out.'
+                    )}
+                  </li>
+                  <li>
+                    {t(
+                      'Not signed in: if Codex asks you to sign in, choose Sign in another way > Gateway or custom provider.'
+                    )}
+                  </li>
+                </ul>
+              </div>
+            )}
           </div>
         ))}
       </div>

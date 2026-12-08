@@ -98,9 +98,31 @@ function renderDialog(
 const ANTIGRAVITY = 'Antigravity (Gemini)'
 const ANTIGRAVITY_HINT =
   'Antigravity starts from the terminal button on its CC Switch card. Running agy on its own still signs in with Google.'
+const CODEX_GEMINI_NOTE =
+  'After importing, quit Codex completely and open it again. Gemini is then in its model menu.'
+const CODEX_GEMINI_SIGNED_IN =
+  'Signed in to ChatGPT: before importing, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch, or you will be signed out.'
+const CODEX_GEMINI_NOT_SIGNED_IN =
+  'Not signed in: if Codex asks you to sign in, choose Sign in another way > Gateway or custom provider.'
+// A key Codex can run on either GPT or Gemini; Codex starts on GPT.
+const GPT_AND_GEMINI_KEY: CCSwitchKey = {
+  group: 'auto',
+  auto_groups: ['Gemini Ultra', 'GPT Pro号池'],
+}
 
 function primaryModel() {
   return screen.getByRole('combobox', { name: 'Primary Model' })
+}
+
+function nameInput() {
+  return screen.getByRole('textbox', { name: 'Name (editable)' })
+}
+
+async function choosePrimaryModel(model: string) {
+  const user = userEvent.setup()
+  await user.click(primaryModel())
+  await user.click(await screen.findByRole('option', { name: model }))
+  await waitFor(() => expect(primaryModel()).toHaveValue(model))
 }
 
 async function listedModels(app: string) {
@@ -116,9 +138,7 @@ describe('CC Switch client picked by the key group', () => {
     renderDialog(CLAUDE_KEY)
 
     expect(screen.getByRole('radio', { name: 'Claude' })).toBeChecked()
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
-      'MeowAPI Claude'
-    )
+    expect(nameInput()).toHaveValue('MeowAPI Claude')
     expect(primaryModel()).toHaveValue('claude-opus-5-5')
     expect(screen.getByRole('combobox', { name: 'Haiku Model' })).toHaveValue(
       'claude-haiku-5-5'
@@ -135,9 +155,7 @@ describe('CC Switch client picked by the key group', () => {
     renderDialog(GPT_KEY)
 
     expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
-      'MeowAPI Codex'
-    )
+    expect(nameInput()).toHaveValue('MeowAPI Codex')
     expect(primaryModel()).toHaveValue('gpt-6.1-sol')
   })
 
@@ -145,9 +163,7 @@ describe('CC Switch client picked by the key group', () => {
     renderDialog(GEMINI_KEY)
 
     expect(screen.getByRole('radio', { name: 'Gemini' })).toBeChecked()
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
-      'MeowAPI Gemini'
-    )
+    expect(nameInput()).toHaveValue('MeowAPI Gemini')
     expect(primaryModel()).toHaveValue('gemini-4-neon')
     expect(
       screen.queryByRole('combobox', { name: 'Haiku Model' })
@@ -173,24 +189,51 @@ describe('CC Switch client picked by the key group', () => {
     )
   })
 
-  it('grays out Codex for a Gemini group key and offers Gemini CLI and Antigravity', () => {
+  it('grays out only Claude for a Gemini group key', () => {
     renderDialog(GEMINI_KEY)
 
-    for (const app of ['Claude', 'Codex']) {
-      expect(screen.getByRole('radio', { name: app })).toHaveAttribute(
-        'aria-disabled',
-        'true'
-      )
-    }
-    for (const app of ['Gemini', ANTIGRAVITY]) {
+    expect(screen.getByRole('radio', { name: 'Claude' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    for (const app of ['Codex', 'Gemini', ANTIGRAVITY]) {
       expect(screen.getByRole('radio', { name: app })).not.toHaveAttribute(
         'aria-disabled',
         'true'
       )
     }
     expect(screen.getByRole('radiogroup')).toHaveAccessibleDescription(
-      'Not available with this key: Claude, Codex. Its group has no models for them.'
+      'Not available with this key: Claude. Its group has no models for them.'
     )
+  })
+
+  it('lets a Gemini group key use Codex on its Gemini models, starting on the newest neon', async () => {
+    renderDialog(GEMINI_KEY)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Codex' }))
+
+    expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
+    expect(primaryModel()).toHaveValue('gemini-4-neon')
+    expect(await listedModels('Codex')).toEqual([
+      'gemini-3.8-flash',
+      'gemini-4-neon',
+    ])
+  })
+
+  it('keeps Codex on GPT and lists GPT models before Gemini ones for a key with both', async () => {
+    renderDialog({
+      group: 'auto',
+      auto_groups: ['Gemini Ultra', 'GPT Pro号池'],
+    })
+
+    expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
+    expect(primaryModel()).toHaveValue('gpt-6.1-sol')
+    expect(await listedModels('Codex')).toEqual([
+      'gpt-6-astra',
+      'gpt-6.1-sol',
+      'gemini-3.8-flash',
+      'gemini-4-neon',
+    ])
   })
 
   it('names the Antigravity import and explains how it starts when Antigravity is picked', async () => {
@@ -200,9 +243,7 @@ describe('CC Switch client picked by the key group', () => {
       .setup()
       .click(screen.getByRole('radio', { name: ANTIGRAVITY }))
 
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
-      'MeowAPI Antigravity'
-    )
+    expect(nameInput()).toHaveValue('MeowAPI Antigravity')
     expect(primaryModel()).toHaveValue('gemini-4-neon')
     expect(screen.getByText(ANTIGRAVITY_HINT)).toBeVisible()
   })
@@ -323,6 +364,31 @@ describe('CC Switch link', () => {
     expect(url.searchParams.get('enabled')).toBe('true')
   })
 
+  it.each([
+    ['GPT', GPT_KEY, 'gpt-6.1-sol', 'MeowAPI Codex'],
+    ['Gemini', GEMINI_KEY, 'gemini-4-neon', 'MeowAPI Codex Gemini'],
+  ])(
+    'sends Codex the /v1 endpoint and the model ID when it runs a %s model',
+    async (_family, key, model, name) => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      renderDialog(key)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('radio', { name: 'Codex' }))
+
+      await user.click(screen.getByRole('button', { name: 'Open CC Switch' }))
+
+      const url = new URL(String(open.mock.calls[0][0]))
+      expect(url.searchParams.get('app')).toBe('codex')
+      expect(url.searchParams.get('name')).toBe(name)
+      expect(url.searchParams.get('endpoint')).toBe(
+        `${window.location.origin}/v1`
+      )
+      expect(url.searchParams.get('model')).toBe(model)
+      expect(url.searchParams.get('enabled')).toBe('true')
+      expect(url.searchParams.has('apiFormat')).toBe(false)
+    }
+  )
+
   it('sends Antigravity as agy in the Gemini format with the High display name and no enable flag', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderDialog(GEMINI_KEY)
@@ -373,7 +439,10 @@ describe('CC Switch model selection', () => {
 
   it.each([
     ['Claude', ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']],
-    ['Codex', ['gpt-6-astra', 'gpt-6.1-sol']],
+    [
+      'Codex',
+      ['gemini-3.8-flash', 'gemini-4-neon', 'gpt-6-astra', 'gpt-6.1-sol'],
+    ],
     ['Gemini', ['gemini-3.8-flash', 'gemini-4-neon']],
     [ANTIGRAVITY, ['gemini-3.8-flash', 'gemini-4-neon']],
   ])('lists only the models %s can run', async (app, expected) => {
@@ -426,12 +495,116 @@ describe('CC Switch model selection', () => {
   it('lets users edit the provider name without opening a model dropdown', async () => {
     renderDialog(CLAUDE_KEY)
     const user = userEvent.setup()
-    const input = screen.getByRole('textbox', { name: 'Name' })
+    const input = nameInput()
 
     await user.clear(input)
     await user.type(input, 'Development')
 
     expect(input).toHaveValue('Development')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+})
+
+describe('CC Switch provider name', () => {
+  it.each(['Claude', 'Codex', 'Gemini', ANTIGRAVITY])(
+    'labels the name field as editable, with no note under it, for %s',
+    async (app) => {
+      renderDialog(EVERY_FAMILY_KEY)
+
+      await userEvent.setup().click(screen.getByRole('radio', { name: app }))
+
+      expect(nameInput()).not.toHaveAccessibleDescription()
+    }
+  )
+
+  it('switches the default Codex name between GPT and Gemini as the primary model changes', async () => {
+    renderDialog(GPT_AND_GEMINI_KEY)
+    expect(nameInput()).toHaveValue('MeowAPI Codex')
+
+    await choosePrimaryModel('gemini-4-neon')
+    expect(nameInput()).toHaveValue('MeowAPI Codex Gemini')
+    expect(nameInput()).toHaveAttribute('placeholder', 'MeowAPI Codex Gemini')
+
+    await choosePrimaryModel('gpt-6-astra')
+    expect(nameInput()).toHaveValue('MeowAPI Codex')
+    expect(nameInput()).toHaveAttribute('placeholder', 'MeowAPI Codex')
+  })
+
+  it('keeps a name the user typed when the Codex primary model changes to Gemini', async () => {
+    renderDialog(GPT_AND_GEMINI_KEY)
+    const user = userEvent.setup()
+    await user.clear(nameInput())
+    await user.type(nameInput(), 'Work')
+
+    await choosePrimaryModel('gemini-4-neon')
+
+    expect(nameInput()).toHaveValue('Work')
+    expect(nameInput()).toHaveAttribute('placeholder', 'MeowAPI Codex Gemini')
+  })
+
+  it.each([
+    ['an empty name', 'Claude', CLAUDE_KEY, '', 'MeowAPI Claude'],
+    ['a name of spaces', 'Codex', GEMINI_KEY, '   ', 'MeowAPI Codex Gemini'],
+    ['a name with outer spaces', 'Claude', CLAUDE_KEY, '  Work  ', 'Work'],
+  ])(
+    'imports %s for %s under its trimmed name or the default',
+    async (_case, app, key, typed, expected) => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      renderDialog(key)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('radio', { name: app }))
+      await user.clear(nameInput())
+      if (typed) await user.type(nameInput(), typed)
+
+      await user.click(screen.getByRole('button', { name: 'Open CC Switch' }))
+
+      const url = new URL(String(open.mock.calls[0][0]))
+      expect(url.searchParams.get('name')).toBe(expected)
+    }
+  )
+})
+
+describe('Codex Gemini model menu note', () => {
+  it('shows the restart sentence when Codex runs a Gemini model', async () => {
+    renderDialog(GEMINI_KEY)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Codex' }))
+
+    expect(screen.getByText(CODEX_GEMINI_NOTE)).toBeVisible()
+  })
+
+  it('lists the signed-in and not-signed-in steps, in that order, when Codex runs a Gemini model', async () => {
+    renderDialog(GEMINI_KEY)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Codex' }))
+
+    expect(
+      screen.getAllByRole('listitem').map((item) => item.textContent)
+    ).toEqual([CODEX_GEMINI_SIGNED_IN, CODEX_GEMINI_NOT_SIGNED_IN])
+  })
+
+  it.each([
+    ['Codex', GPT_KEY],
+    ['Gemini', GEMINI_KEY],
+    [ANTIGRAVITY, GEMINI_KEY],
+  ])('hides the note for %s on its default model', async (app, key) => {
+    renderDialog(key)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: app }))
+
+    expect(screen.getByRole('radio', { name: app })).toBeChecked()
+    expect(screen.queryByText(CODEX_GEMINI_NOTE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+  })
+
+  it('hides the note when the Codex primary model goes back to GPT', async () => {
+    renderDialog(GPT_AND_GEMINI_KEY)
+    await choosePrimaryModel('gemini-4-neon')
+    expect(screen.getByText(CODEX_GEMINI_NOTE)).toBeVisible()
+
+    await choosePrimaryModel('gpt-6.1-sol')
+
+    expect(screen.queryByText(CODEX_GEMINI_NOTE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
   })
 })
