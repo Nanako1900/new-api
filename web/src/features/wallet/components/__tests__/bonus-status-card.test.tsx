@@ -50,6 +50,7 @@ function makeOverview(
 ): UserBonusOverview {
   return {
     enabled: true,
+    show_card: true,
     trust_tier: 1,
     has_linuxdo: false,
     linuxdo_trust_level: 0,
@@ -124,6 +125,18 @@ describe('BonusStatusCard', () => {
     vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
       success: true,
       data: makeOverview({ enabled: false }),
+    })
+    const { container } = renderCard()
+    await waitFor(() => {
+      expect(walletApi.getUserBonusOverview).toHaveBeenCalledTimes(1)
+      expect(container.firstChild).toBeNull()
+    })
+  })
+
+  test('renders nothing when show_card is false for older accounts', async () => {
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview({ show_card: false, pending_total_quota: 0 }),
     })
     const { container } = renderCard()
     await waitFor(() => {

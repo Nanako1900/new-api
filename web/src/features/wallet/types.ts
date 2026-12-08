@@ -367,6 +367,7 @@ export interface UserBonusBucketView {
 
 export interface UserBonusOverview {
   enabled: boolean
+  show_card?: boolean
   trust_tier: 1 | 2 | 3
   trust_score?: number
   has_linuxdo: boolean

@@ -26,6 +26,7 @@ import {
 } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyCents } from '@/lib/currency'
@@ -55,11 +56,35 @@ export function AffiliateInvitees({ userId }: { userId?: number }) {
   const nameColumn: StaticDataTableColumn<Invitee | InviteeTopUps> = {
     id: 'name',
     header: t('Display name'),
-    cell: (user) => user.display_name,
+    cell: (user) =>
+      user.is_banned ? (
+        <span className='text-muted-foreground line-through'>
+          {user.display_name}
+        </span>
+      ) : (
+        user.display_name
+      ),
+  }
+  const invitedAtColumn: StaticDataTableColumn<Invitee | InviteeTopUps> = {
+    id: 'invited-at',
+    header: t('Invited at'),
+    cell: (user) =>
+      user.invited_at && user.invited_at > 0
+        ? formatTimestampToDate(user.invited_at)
+        : '—',
+  }
+  const remarkColumn: StaticDataTableColumn<Invitee | InviteeTopUps> = {
+    id: 'remark',
+    header: t('Remark'),
+    cell: (user) =>
+      user.is_banned ? (
+        <StatusBadge label={t('Blocked')} variant='danger' copyable={false} />
+      ) : null,
   }
   const columns: StaticDataTableColumn<Invitee | InviteeTopUps>[] = self
     ? [
         nameColumn,
+        invitedAtColumn,
         {
           id: 'count',
           header: t('Cashback-eligible recharges'),
@@ -92,15 +117,28 @@ export function AffiliateInvitees({ userId }: { userId?: number }) {
               ? formatTimestampToDate(user.last_settled_at)
               : '—',
         },
+        remarkColumn,
       ]
     : [
         { id: 'id', header: t('ID'), cell: (user) => user.id },
         {
           id: 'username',
           header: t('Username'),
-          cell: (user) => ('username' in user ? user.username : '—'),
+          cell: (user) => {
+            if (!('username' in user)) return '—'
+            if (user.is_banned) {
+              return (
+                <span className='text-muted-foreground line-through'>
+                  {user.username}
+                </span>
+              )
+            }
+            return user.username
+          },
         },
         nameColumn,
+        invitedAtColumn,
+        remarkColumn,
       ]
 
   return (
@@ -108,6 +146,9 @@ export function AffiliateInvitees({ userId }: { userId?: number }) {
       <StaticDataTable
         data={query.data.items}
         getRowKey={(user) => user.id}
+        getRowClassName={(user) =>
+          user.is_banned ? 'text-muted-foreground' : undefined
+        }
         emptyContent={t('No invited users yet')}
         tableProps={{ 'aria-label': t('Invited users') }}
         columns={columns}

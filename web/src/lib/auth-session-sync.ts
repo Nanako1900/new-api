@@ -24,8 +24,19 @@ export type AuthSessionSyncEvent = {
   timestamp: number
 }
 
+export type AccountBindingSyncEvent = {
+  kind: 'binding_updated'
+  provider: string
+  userId: number
+  source: string
+  nonce: string
+  timestamp: number
+}
+
 const AUTH_SYNC_CHANNEL = 'new-api:auth-session'
 const AUTH_SYNC_STORAGE_KEY = 'new-api:auth-session:event'
+const BINDING_SYNC_CHANNEL = 'new-api:account-binding'
+const BINDING_SYNC_STORAGE_KEY = 'new-api:account-binding:event'
 
 function randomIdentifier(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -36,6 +47,7 @@ function randomIdentifier(): string {
 
 const authSyncSource = randomIdentifier()
 let authSyncPublisher: BroadcastChannel | null = null
+let bindingSyncPublisher: BroadcastChannel | null = null
 
 function isAuthSessionSyncEvent(value: unknown): value is AuthSessionSyncEvent {
   if (!value || typeof value !== 'object') return false
@@ -44,6 +56,24 @@ function isAuthSessionSyncEvent(value: unknown): value is AuthSessionSyncEvent {
     (event.kind === 'authenticated' || event.kind === 'signed_out') &&
     typeof event.sid === 'string' &&
     event.sid.length > 0 &&
+    typeof event.source === 'string' &&
+    typeof event.nonce === 'string' &&
+    typeof event.timestamp === 'number'
+  )
+}
+
+function isAccountBindingSyncEvent(
+  value: unknown
+): value is AccountBindingSyncEvent {
+  if (!value || typeof value !== 'object') return false
+  const event = value as Partial<AccountBindingSyncEvent>
+  return (
+    event.kind === 'binding_updated' &&
+    typeof event.provider === 'string' &&
+    event.provider.length > 0 &&
+    typeof event.userId === 'number' &&
+    Number.isInteger(event.userId) &&
+    event.userId > 0 &&
     typeof event.source === 'string' &&
     typeof event.nonce === 'string' &&
     typeof event.timestamp === 'number'
@@ -106,6 +136,79 @@ export function subscribeAuthSessionEvents(
 
   const handleStorage = (event: StorageEvent) => {
     if (event.key !== AUTH_SYNC_STORAGE_KEY || !event.newValue) return
+    try {
+      deliver(JSON.parse(event.newValue))
+    } catch {
+      // Ignore malformed same-origin storage events.
+    }
+  }
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    window.removeEventListener('storage', handleStorage)
+  }
+}
+
+/**
+ * Notify other same-origin tabs that an external login binding succeeded so
+ * open Security/Wallet views can refresh. Contains non-secret metadata only.
+ */
+export function publishAccountBindingEvent(
+  provider: string,
+  userId: number
+): void {
+  if (typeof window === 'undefined' || !provider || userId <= 0) return
+  const event: AccountBindingSyncEvent = {
+    kind: 'binding_updated',
+    provider,
+    userId,
+    source: authSyncSource,
+    nonce: randomIdentifier(),
+    timestamp: Date.now(),
+  }
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    bindingSyncPublisher ??= new BroadcastChannel(BINDING_SYNC_CHANNEL)
+    bindingSyncPublisher.postMessage(event)
+    return
+  }
+
+  try {
+    window.localStorage.setItem(BINDING_SYNC_STORAGE_KEY, JSON.stringify(event))
+    window.localStorage.removeItem(BINDING_SYNC_STORAGE_KEY)
+  } catch {
+    // Cross-tab notification is best-effort when storage is unavailable.
+  }
+}
+
+export function subscribeAccountBindingEvents(
+  listener: (event: AccountBindingSyncEvent) => void
+): () => void {
+  if (typeof window === 'undefined') return () => undefined
+
+  const deliver = (value: unknown) => {
+    if (
+      isAccountBindingSyncEvent(value) &&
+      value.source !== authSyncSource &&
+      Math.abs(Date.now() - value.timestamp) < 60_000
+    ) {
+      listener(value)
+    }
+  }
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel(BINDING_SYNC_CHANNEL)
+    const handleMessage = (message: MessageEvent<unknown>) => {
+      deliver(message.data)
+    }
+    channel.addEventListener('message', handleMessage)
+    return () => {
+      channel.removeEventListener('message', handleMessage)
+      channel.close()
+    }
+  }
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== BINDING_SYNC_STORAGE_KEY || !event.newValue) return
     try {
       deliver(JSON.parse(event.newValue))
     } catch {

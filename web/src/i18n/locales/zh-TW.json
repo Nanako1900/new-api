@@ -4128,6 +4128,7 @@
     "Invite Info": "邀請資訊",
     "Invited": "已邀請",
     "Invited {{count}} users": "邀請 {{count}} 人",
+    "Invited at": "邀請成功時間",
     "Invited by user ID": "由用戶 ID 邀請",
     "Invited by: {{inviter}}": "我的邀請人：{{inviter}}",
     "Invited users": "受邀使用者",

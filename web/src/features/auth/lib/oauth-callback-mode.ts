@@ -46,6 +46,7 @@ export function consumeOAuthLoginRedirect(state: string): string | null {
 export interface OAuthModeStorage {
   getItem: (key: string) => string | null
   setItem: (key: string, value: string) => void
+  removeItem?: (key: string) => void
 }
 
 /** Minimal owner shape for safely accessing `sessionStorage`. */
@@ -102,23 +103,20 @@ export function markOAuthPopup(
 }
 
 /**
- * Resolve how a callback on `/oauth/:provider` should be handled.
- *
- * A bind requires all three pieces of evidence: our own stamp for this exact
- * provider and state, plus a live opener to hand the result back to. Anything
- * else is a login, which is also the safe default — a login callback recovers
- * on its own, while a wrongly assumed bind can only time out.
+ * Read our popup intent marker for this exact provider and state, regardless of
+ * whether `window.opener` survived cross-origin navigation (providers behind
+ * `Cross-Origin-Opener-Policy: same-origin` sever `window.opener`).
  */
-export function resolveOAuthCallbackMode(
+export function readOAuthPopupMarker(
   provider: string,
   state: string,
-  { opener, storage }: OAuthCallbackModeContext
-): OAuthCallbackMode {
-  if (!opener || opener.closed || !storage || !state) return 'login'
+  storage: OAuthModeStorage | null | undefined
+): 'bind' | 'verify' | null {
+  if (!storage || !provider || !state) return null
 
   try {
     const value = storage.getItem(`${OAUTH_POPUP_FLOW_KEY_PREFIX}${provider}`)
-    if (!value) return 'login'
+    if (!value) return null
     const marker: unknown = JSON.parse(value)
     if (
       !marker ||
@@ -126,14 +124,43 @@ export function resolveOAuthCallbackMode(
       !('state' in marker) ||
       !('intent' in marker)
     ) {
-      return 'login'
+      return null
     }
-    if (marker.state !== state) return 'login'
+    if (marker.state !== state) return null
     if (marker.intent === 'bind' || marker.intent === 'verify') {
       return marker.intent
     }
   } catch {
-    return 'login'
+    return null
   }
-  return 'login'
+  return null
+}
+
+/** Clear the popup marker after a direct callback completes or fails. */
+export function clearOAuthPopupMarker(
+  storage: OAuthModeStorage | null | undefined,
+  provider: string
+): void {
+  if (!storage || !provider) return
+  try {
+    storage.removeItem?.(`${OAUTH_POPUP_FLOW_KEY_PREFIX}${provider}`)
+  } catch {
+    // Best-effort cleanup when storage is unavailable.
+  }
+}
+
+/**
+ * Resolve how a callback on `/oauth/:provider` should be handled.
+ *
+ * A popup-relayed bind or verify requires all three pieces of evidence: our own
+ * stamp for this exact provider and state, plus a live opener to hand the
+ * result back to. Anything else falls through to direct callback handling.
+ */
+export function resolveOAuthCallbackMode(
+  provider: string,
+  state: string,
+  { opener, storage }: OAuthCallbackModeContext
+): OAuthCallbackMode {
+  if (!opener || opener.closed) return 'login'
+  return readOAuthPopupMarker(provider, state, storage) ?? 'login'
 }

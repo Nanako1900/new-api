@@ -541,11 +541,34 @@ func TestBonusRiskLinuxDOSignupBindCrossPathAndPaymentUnlock(t *testing.T) {
 	require.NoError(t, json.Unmarshal(wBonus.Body.Bytes(), &apiResp))
 	require.True(t, apiResp.Success)
 	assert.True(t, apiResp.Data.Enabled)
+	assert.True(t, apiResp.Data.ShowCard)
 	assert.Equal(t, model.TrustTierT3, apiResp.Data.TrustTier)
 	assert.InDelta(t, 5.0, apiResp.Data.RealPaidCNY, 0.001)
 	assert.Equal(t, int64(100000), apiResp.Data.GrantedTotalQuota)
 	assert.Equal(t, int64(0), apiResp.Data.PendingTotalQuota)
 	assert.Len(t, apiResp.Data.Grants, 4)
+
+	// Accounts older than 7 days with no pending bonuses hide the wallet bonus card.
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", uPay.Id).Update("created_at", common.GetTimestamp()-8*86400).Error)
+	oldOverview, err := model.GetUserBonusOverview(uPay.Id)
+	require.NoError(t, err)
+	assert.True(t, oldOverview.Enabled)
+	assert.False(t, oldOverview.ShowCard)
+
+	// Legacy accounts with created_at == 0 and no pending bonuses also hide the card.
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", uPay.Id).Update("created_at", 0).Error)
+	legacyOverview, err := model.GetUserBonusOverview(uPay.Id)
+	require.NoError(t, err)
+	assert.False(t, legacyOverview.ShowCard)
+
+	// Accounts older than 7 days that still have an unexpired pending_unlock bonus keep the card visible.
+	uOldPending := model.User{Username: "oldpending", Password: "Password123!", DisplayName: "oldpending", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.59"}
+	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "oldpend@custom-pend.io"), &uOldPending, 0, nil))
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", uOldPending.Id).Update("created_at", common.GetTimestamp()-8*86400).Error)
+	oldPendingOverview, err := model.GetUserBonusOverview(uOldPending.Id)
+	require.NoError(t, err)
+	assert.Greater(t, oldPendingOverview.PendingTotalQuota, int64(0))
+	assert.True(t, oldPendingOverview.ShowCard)
 
 	// 7. Wallet ceiling safety: real paid top-up near MaxWalletQuota completes without failing or overflowing.
 	uCeil := model.User{Username: "ceiluser", Password: "Password123!", DisplayName: "ceiluser", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.60"}

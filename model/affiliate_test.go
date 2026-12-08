@@ -83,7 +83,7 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 					require.NoError(t, logs.Close())
 				})
 				// These DSNs must point at disposable databases; only this fixture's tables are replaced.
-				require.NoError(t, db.Migrator().DropTable(&AffiliateEntry{}, &AffiliateOrder{}, &AffiliateChange{}, &AffiliateAccount{}, &AffiliateGraphLock{}, &TopUp{}, &User{}))
+				require.NoError(t, db.Migrator().DropTable(&AffiliateEntry{}, &AffiliateOrder{}, &AffiliateChange{}, &AffiliateAccount{}, &AffiliateGraphLock{}, &UserRiskProfile{}, &TopUp{}, &User{}))
 				if upgrade {
 					require.NoError(t, db.Table("users").AutoMigrate(&affiliateReleasedUser{}))
 					require.NoError(t, db.Table("top_ups").AutoMigrate(&affiliateReleasedTopUp{}))
@@ -93,7 +93,7 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.AutoMigrate(&User{}))
 				}
 				for range 2 {
-					require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AffiliateAccount{}, &AffiliateOrder{}, &AffiliateEntry{}, &AffiliateChange{}, &AffiliateGraphLock{}, &UserRiskProfile{}))
 				}
 				if upgrade {
 					var user User
@@ -142,15 +142,27 @@ func TestAffiliateDatabaseMatrix(t *testing.T) {
 
 func testAffiliateInviteeReporting(t *testing.T) {
 	for _, user := range []User{
-		{Id: 701, Username: "report-inviter", AffCode: "report-v1"},
-		{Id: 702, Username: "report-other", AffCode: "report-v2"},
-		{Id: 703, Username: "payer", DisplayName: "  Paid user  ", AffCode: "report-v3", InviterId: 701},
-		{Id: 704, Username: "reversed-payer", DisplayName: "\u3000\t", AffCode: "report-v4", InviterId: 701},
-		{Id: 705, Username: "deleted-payer", AffCode: "report-v5", InviterId: 701},
+		{Id: 701, Username: "report-inviter", AffCode: "report-v1", Status: common.UserStatusEnabled},
+		{Id: 702, Username: "report-other", AffCode: "report-v2", Status: common.UserStatusEnabled},
+		{Id: 703, Username: "payer", DisplayName: "  Paid user  ", AffCode: "report-v3", InviterId: 701, Status: common.UserStatusEnabled, CreatedAt: 1700000100},
+		{Id: 704, Username: "reversed-payer", DisplayName: "\u3000\t", AffCode: "report-v4", InviterId: 701, Status: common.UserStatusEnabled, CreatedAt: 1700000200},
+		{Id: 705, Username: "deleted-payer", AffCode: "report-v5", InviterId: 701, Status: common.UserStatusEnabled},
+		{Id: 706, Username: "disabled-invitee", DisplayName: "Disabled Account", AffCode: "report-v6", InviterId: 701, Status: common.UserStatusDisabled, CreatedAt: 1700000300},
+		{Id: 707, Username: "risk-blocked-invitee", DisplayName: "Blocked Account", AffCode: "report-v7", InviterId: 701, Status: common.UserStatusEnabled, CreatedAt: 1700000400},
+		{Id: 708, Username: "watched-invitee", DisplayName: "Watched Active", AffCode: "report-v8", InviterId: 701, Status: common.UserStatusEnabled, CreatedAt: 1700000500},
 	} {
 		require.NoError(t, DB.Create(&user).Error)
 	}
 	require.NoError(t, DB.Delete(&User{}, 705).Error)
+	require.NoError(t, DB.Create(&[]UserRiskProfile{
+		{UserId: 707, Score: 200, Blocked: true, BlockedAt: 1700000450, BlockedReason: RiskBlockedReasonScore},
+		{UserId: 708, Score: 40, Blocked: false, WatchActive: true},
+	}).Error)
+	// Retroactive attribution overrides users.created_at, while rate-only edits do not.
+	require.NoError(t, DB.Create(&[]AffiliateChange{
+		{UserID: 704, OldInviter: 0, NewInviter: 701, CreatedAt: 1700000250},
+		{UserID: 704, OldInviter: 701, NewInviter: 701, OldRateBPS: 0, NewRateBPS: 500, CreatedAt: 1700000999},
+	}).Error)
 	orders := []AffiliateOrder{
 		{TradeNo: "report-cny", BuyerID: 703, InviterID: 701, Currency: "CNY", PaidCents: 525, BaseCents: 400, SettledAt: 100},
 		{TradeNo: "report-gbp", BuyerID: 703, InviterID: 701, Currency: "GBP", PaidCents: common.MaxWalletQuota, SettledAt: 300},
@@ -163,18 +175,34 @@ func testAffiliateInviteeReporting(t *testing.T) {
 	require.NoError(t, DB.Create(&orders).Error)
 	require.NoError(t, DB.Create(&TopUp{TradeNo: "report-no-snapshot", UserId: 704, Money: 20, Status: common.TopUpStatusSuccess}).Error)
 
-	first, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 1, PageSize: 1})
+	// Active accounts (708, 704, 703) come first across pages; disabled (706) and content-blocked (707) come last.
+	page1, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 1, PageSize: 2})
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
-	assert.Equal(t, []AffiliateInviteeTopUps{{ID: 704, DisplayName: "reversed-payer", TopUpTotals: []AffiliateTopUpTotal{}}}, first)
-	second, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 2, PageSize: 1})
+	assert.EqualValues(t, 5, total)
+	assert.Equal(t, []AffiliateInviteeTopUps{
+		{ID: 708, DisplayName: "Watched Active", InvitedAt: 1700000500, IsBanned: false, TopUpTotals: []AffiliateTopUpTotal{}},
+		{ID: 704, DisplayName: "reversed-payer", InvitedAt: 1700000250, IsBanned: false, TopUpTotals: []AffiliateTopUpTotal{}},
+	}, page1)
+
+	page2, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 2, PageSize: 2})
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
+	assert.EqualValues(t, 5, total)
 	lastSettled := int64(300)
-	assert.Equal(t, []AffiliateInviteeTopUps{{
-		ID: 703, DisplayName: "Paid user", TopUpCount: 3, LastSettledAt: &lastSettled,
-		TopUpTotals: []AffiliateTopUpTotal{{Currency: "CNY", PaidCents: "525"}, {Currency: "GBP", PaidCents: "9007199254741001"}},
-	}}, second)
+	assert.Equal(t, []AffiliateInviteeTopUps{
+		{
+			ID: 703, DisplayName: "Paid user", InvitedAt: 1700000100, IsBanned: false, TopUpCount: 3, LastSettledAt: &lastSettled,
+			TopUpTotals: []AffiliateTopUpTotal{{Currency: "CNY", PaidCents: "525"}, {Currency: "GBP", PaidCents: "9007199254741001"}},
+		},
+		{ID: 707, DisplayName: "Blocked Account", InvitedAt: 1700000400, IsBanned: true, TopUpTotals: []AffiliateTopUpTotal{}},
+	}, page2)
+
+	page3, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 3, PageSize: 2})
+	require.NoError(t, err)
+	assert.EqualValues(t, 5, total)
+	assert.Equal(t, []AffiliateInviteeTopUps{
+		{ID: 706, DisplayName: "Disabled Account", InvitedAt: 1700000300, IsBanned: true, TopUpTotals: []AffiliateTopUpTotal{}},
+	}, page3)
+
 	empty, total, err := GetAffiliateInviteeTopUps(702, &common.PageInfo{Page: 1, PageSize: 1})
 	require.NoError(t, err)
 	assert.Zero(t, total)
@@ -186,11 +214,13 @@ func testAffiliateInviteeReporting(t *testing.T) {
 	assert.EqualValues(t, 1, total)
 	require.Len(t, current, 1)
 	assert.Equal(t, 703, current[0].ID)
+	assert.GreaterOrEqual(t, current[0].InvitedAt, int64(1700000100))
+	assert.False(t, current[0].IsBanned)
 	assert.EqualValues(t, 1, current[0].TopUpCount)
 	assert.Equal(t, []AffiliateTopUpTotal{{Currency: "GBP", PaidCents: "160"}}, current[0].TopUpTotals)
-	missingPage, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 2, PageSize: 1})
+	missingPage, total, err := GetAffiliateInviteeTopUps(701, &common.PageInfo{Page: 3, PageSize: 2})
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, total)
+	assert.EqualValues(t, 4, total)
 	assert.Empty(t, missingPage)
 
 	ledger := []AffiliateEntry{

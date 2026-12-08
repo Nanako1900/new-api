@@ -111,7 +111,9 @@ export function BonusStatusCard() {
   }
 
   const overview = query.data
-  if (!overview || !overview.enabled) return null
+  if (!overview || !overview.enabled || overview.show_card === false) {
+    return null
+  }
 
   const tierMeta = getTrustTierMeta(overview.trust_tier)
   const visibleGrants = overview.grants.filter(

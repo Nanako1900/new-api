@@ -51,6 +51,7 @@ const (
 
 	subnetSignupBonusWindowSeconds = 7 * 86400
 	customDomainLimitWindowSeconds = 86400
+	bonusCardMaxAccountAgeSeconds  = 7 * 86400
 )
 
 var (
@@ -136,6 +137,7 @@ type UserBonusBucketView struct {
 
 type UserBonusOverview struct {
 	Enabled              bool                  `json:"enabled"`
+	ShowCard             bool                  `json:"show_card"`
 	TrustScore           int                   `json:"trust_score"`
 	TrustTier            int                   `json:"trust_tier"`
 	HasLinuxDO           bool                  `json:"has_linuxdo"`
@@ -1102,5 +1104,7 @@ func GetUserBonusOverview(userID int) (*UserBonusOverview, error) {
 		}
 		overview.Grants = append(overview.Grants, view)
 	}
+	isNewAccount := user.CreatedAt > 0 && now-user.CreatedAt <= bonusCardMaxAccountAgeSeconds
+	overview.ShowCard = overview.PendingTotalQuota > 0 || isNewAccount
 	return overview, nil
 }

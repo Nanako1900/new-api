@@ -16,13 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import {
   createFileRoute,
   useNavigate,
   useParams,
   useSearch,
 } from '@tanstack/react-router'
-import type { AxiosRequestConfig } from 'axios'
 import i18next from 'i18next'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
@@ -40,19 +40,37 @@ import {
   startOAuthBindResponseDeadline,
 } from '@/features/auth/lib/oauth-bind-window'
 import {
-  getOAuthSessionStorage,
+  clearOAuthPopupMarker,
   consumeOAuthLoginRedirect,
+  getOAuthSessionStorage,
+  readOAuthPopupMarker,
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
 import type { LoginResponse } from '@/features/auth/types'
-import { api } from '@/lib/api'
+import { api, type ApiRequestConfig } from '@/lib/api'
+import { publishAccountBindingEvent } from '@/lib/auth-session-sync'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { getServerErrorMessageKey } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
-type OAuthRequestConfig = AxiosRequestConfig & {
-  skipBusinessError?: boolean
-  skipAuthRefresh?: boolean
+interface OAuthBindResult {
+  action: 'bind'
+  notification_warning?: boolean
+}
+
+type OAuthCallbackResponse = Omit<LoginResponse, 'data'> & {
+  data?: LoginResponse['data'] | OAuthBindResult
+  message_key?: string
+  message_params?: Record<string, unknown>
+}
+
+function isOAuthBindResult(value: unknown): value is OAuthBindResult {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    (value as { action?: unknown }).action === 'bind'
+  )
 }
 
 interface OAuthPopupResult {
@@ -66,10 +84,11 @@ interface OAuthPopupResult {
 
 function OAuthCallback() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { handleLoginResult } = useAuthRedirect()
   const loginExchange = useRef<{
     key: string
-    request: Promise<{ data: LoginResponse }>
+    request: Promise<{ data: OAuthCallbackResponse }>
   } | null>(null)
   const completedLogin = useRef<string | null>(null)
   const { provider } = useParams({ from: '/oauth/$provider' }) as {
@@ -89,15 +108,21 @@ function OAuthCallback() {
   const isTelegramBindCallback =
     provider === 'telegram' &&
     (search.telegram_bind === 'success' || search.telegram_bind === 'error')
+  const storage =
+    typeof window !== 'undefined' ? getOAuthSessionStorage(window) : null
+  const popupIntent = isTelegramBindCallback
+    ? null
+    : readOAuthPopupMarker(provider, callbackState, storage)
   let mode: 'login' | 'bind' | 'verify' = 'login'
   if (isTelegramBindCallback) {
     mode = 'bind'
   } else if (typeof window !== 'undefined') {
     mode = resolveOAuthCallbackMode(provider, callbackState, {
       opener: window.opener,
-      storage: getOAuthSessionStorage(window),
+      storage,
     })
   }
+  const screenMode = mode !== 'login' ? mode : (popupIntent ?? 'login')
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -191,15 +216,25 @@ function OAuthCallback() {
       }
     }
 
+    if (popupIntent === 'verify') {
+      clearOAuthPopupMarker(storage, provider)
+      toast.error(i18next.t('OAuth window is no longer available.'))
+      return
+    }
+
     const safeNavigate = (target: unknown, fallback = '/dashboard') => {
       const href =
         sanitizeAuthRedirect(target, window.location.origin) ?? fallback
       void navigate({ href, replace: true })
     }
 
+    const isDirectBind = popupIntent === 'bind'
+    const failureFallback = isDirectBind ? '/security' : '/sign-in'
+
     if (!code && !search.error) {
+      clearOAuthPopupMarker(storage, provider)
       toast.error(i18next.t('Missing code'))
-      safeNavigate('/sign-in', '/sign-in')
+      safeNavigate(failureFallback, failureFallback)
       return
     }
 
@@ -208,7 +243,7 @@ function OAuthCallback() {
     let active = true
     void (async () => {
       try {
-        const config: OAuthRequestConfig = {
+        const config: ApiRequestConfig = {
           params: {
             code: code || undefined,
             state,
@@ -217,17 +252,45 @@ function OAuthCallback() {
           },
           skipBusinessError: true,
           skipAuthRefresh: true,
+          ...(isDirectBind
+            ? {
+                skipErrorHandler: true,
+                singleUseAuthorization: true,
+                disableDuplicate: true,
+              }
+            : {}),
         }
         if (loginExchange.current?.key !== loginKey) {
           loginExchange.current = {
             key: loginKey,
-            request: api.get<LoginResponse>(`/api/oauth/${provider}`, config),
+            request: api.get<OAuthCallbackResponse>(
+              `/api/oauth/${provider}`,
+              config
+            ),
           }
         }
         const response = await loginExchange.current.request
         if (!active) return
         if (response.data?.success) {
           completedLogin.current = loginKey
+          if (isOAuthBindResult(response.data.data)) {
+            clearOAuthPopupMarker(storage, provider)
+            const currentUserId = useAuthStore.getState().auth.user?.id
+            if (currentUserId) {
+              publishAccountBindingEvent(provider, currentUserId)
+            }
+            void queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
+            toast.success(i18next.t('Binding successful!'))
+            if (response.data.data.notification_warning) {
+              toast.warning(
+                i18next.t(
+                  'The change succeeded, but the notification email could not be sent.'
+                )
+              )
+            }
+            safeNavigate('/security', '/security')
+            return
+          }
           if (
             await handleLoginResult(
               response.data.data,
@@ -238,6 +301,7 @@ function OAuthCallback() {
           }
           return
         }
+        clearOAuthPopupMarker(storage, provider)
         const messageKey = getServerErrorMessageKey(response.data)
         handleServerError(
           response.data,
@@ -247,11 +311,12 @@ function OAuthCallback() {
         )
       } catch (error: unknown) {
         if (!active) return
+        clearOAuthPopupMarker(storage, provider)
         handleServerError(
           AuthOperationError.from(error, i18next.t('OAuth failed'))
         )
       }
-      safeNavigate('/sign-in', '/sign-in')
+      safeNavigate(failureFallback, failureFallback)
     })()
     return () => {
       active = false
@@ -261,7 +326,9 @@ function OAuthCallback() {
     mode,
     navigate,
     handleLoginResult,
+    popupIntent,
     provider,
+    queryClient,
     search.code,
     search.error,
     search.error_code,
@@ -269,9 +336,10 @@ function OAuthCallback() {
     search.flow_token,
     search.redirect,
     search.telegram_bind,
+    storage,
   ])
 
-  return <OAuthCallbackScreen provider={provider} mode={mode} />
+  return <OAuthCallbackScreen provider={provider} mode={screenMode} />
 }
 
 export const Route = createFileRoute('/oauth/$provider')({
