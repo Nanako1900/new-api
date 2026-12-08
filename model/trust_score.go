@@ -131,6 +131,7 @@ func ComputeUserTrustSnapshot(
 	contentRiskRestricted bool,
 	contentRiskBlocked bool,
 	adminTrusted bool,
+	hasCustomOAuth bool,
 ) UserTrustSnapshot {
 	if cfg == nil {
 		cfg = operation_setting.GetBonusRiskSetting()
@@ -181,7 +182,8 @@ func ComputeUserTrustSnapshot(
 	if strings.TrimSpace(user.GitHubId) != "" ||
 		strings.TrimSpace(user.DiscordId) != "" ||
 		strings.TrimSpace(user.OidcId) != "" ||
-		strings.TrimSpace(user.WeChatId) != "" {
+		strings.TrimSpace(user.WeChatId) != "" ||
+		hasCustomOAuth {
 		setCandidate(standardScore, TrustSignalOAuthIdentity)
 	}
 	if strings.TrimSpace(user.Email) != "" {
@@ -222,7 +224,7 @@ func ComputeUserTrustSnapshot(
 		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalDuplicateIdentity, Delta: -penalty})
 		score -= penalty
 	}
-	if subnetClusterHit && !linuxDOQualifiedT3 && !paidQualifiedT3 {
+	if subnetClusterHit && !linuxDOActive && !paidQualifiedT3 {
 		snap.Signals = append(snap.Signals, TrustSignalSubnetCluster)
 		penalty := clampTrustScore(cfg.TrustScoreSubnetClusterPenalty)
 		snap.Breakdown = append(snap.Breakdown, TrustScoreFactor{Code: TrustSignalSubnetCluster, Delta: -penalty})
@@ -260,7 +262,10 @@ func hasDuplicateIdentitySignalTx(tx *gorm.DB, user *User) (bool, error) {
 		return false, nil
 	}
 	if tx.Migrator().HasTable(&BenefitClaim{}) {
-		identities := CollectUserBenefitIdentities(user)
+		identities, err := CollectUserBenefitIdentitiesWithTx(tx, user)
+		if err != nil {
+			return false, err
+		}
 		for _, id := range identities {
 			if id.Kind == BenefitIdentityUser {
 				continue
@@ -369,7 +374,7 @@ func hasSubnetRegisterClusterTx(tx *gorm.DB, cfg *operation_setting.BonusRiskSet
 func EvaluateUserTrustSnapshotWithTx(tx *gorm.DB, user *User, linuxDOHealthy *bool) (UserTrustSnapshot, error) {
 	cfg := operation_setting.GetBonusRiskSetting()
 	if tx == nil || user == nil {
-		return ComputeUserTrustSnapshot(cfg, user, 0, false, false, linuxDOHealthy, false, false, false), nil
+		return ComputeUserTrustSnapshot(cfg, user, 0, false, false, linuxDOHealthy, false, false, false, false), nil
 	}
 	paidCNY := 0.0
 	if tx.Migrator().HasTable(&TopUp{}) {
@@ -379,16 +384,23 @@ func EvaluateUserTrustSnapshotWithTx(tx *gorm.DB, user *User, linuxDOHealthy *bo
 			return UserTrustSnapshot{}, err
 		}
 	}
+	hasCustomOAuth := false
+	if user.Id > 0 && tx.Migrator().HasTable(&UserOAuthBinding{}) {
+		var bindingCount int64
+		if err := tx.Model(&UserOAuthBinding{}).Where("user_id = ?", user.Id).Limit(1).Count(&bindingCount).Error; err != nil {
+			return UserTrustSnapshot{}, err
+		}
+		hasCustomOAuth = bindingCount > 0
+	}
 	duplicateHit, err := hasDuplicateIdentitySignalTx(tx, user)
 	if err != nil {
 		return UserTrustSnapshot{}, err
 	}
 	linuxDOActive := strings.TrimSpace(user.LinuxDOId) != "" && (linuxDOHealthy == nil || *linuxDOHealthy)
-	linuxDOQualifiedT3 := linuxDOActive && user.LinuxDOTrustLevel >= cfg.LinuxDOMinTrustLevelForBonus
 	paidQualifiedT3 := isRealPaidThresholdMet(paidCNY, cfg.FirstPaidUnlockThresholdCNY)
 
 	subnetClusterHit := false
-	if !linuxDOQualifiedT3 && !paidQualifiedT3 {
+	if !linuxDOActive && !paidQualifiedT3 {
 		subnetClusterHit, err = hasSubnetRegisterClusterTx(tx, cfg, user)
 		if err != nil {
 			return UserTrustSnapshot{}, err
@@ -423,5 +435,6 @@ func EvaluateUserTrustSnapshotWithTx(tx *gorm.DB, user *User, linuxDOHealthy *bo
 		contentRiskRestricted,
 		contentRiskBlocked,
 		adminTrusted,
+		hasCustomOAuth,
 	), nil
 }

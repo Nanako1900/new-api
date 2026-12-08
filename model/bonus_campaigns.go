@@ -309,7 +309,10 @@ func grantOrPendCampaignBenefitLockedTx(
 		return ClaimRewardSkipped, 0, 0, quotaErr
 	}
 	cfg := operation_setting.GetBonusRiskSetting()
-	identities := CollectUserBenefitIdentities(target)
+	identities, err := CollectUserBenefitIdentitiesWithTx(tx, target)
+	if err != nil {
+		return ClaimRewardSkipped, 0, 0, err
+	}
 
 	var existing UserBonusGrant
 	findErr := lockForUpdate(tx).Where("user_id = ? AND benefit_type = ?", target.Id, benefitType).First(&existing).Error
@@ -354,11 +357,15 @@ func grantOrPendCampaignBenefitLockedTx(
 		return ClaimRewardAlreadyClaimed, grant.ID, 0, nil
 	}
 
-	tier, _, err := EvaluateUserTrustTierWithTx(tx, target, nil)
+	snap, err := EvaluateUserTrustSnapshotWithTx(tx, target, nil)
 	if err != nil {
 		return ClaimRewardSkipped, 0, 0, err
 	}
-	grantImmediately := tier == TrustTierT3 || overrideUnlock
+	// Activity rewards (post_reply / join_group) credit immediately for all
+	// eligible enabled accounts regardless of trust tier (email, custom OAuth,
+	// LinuxDO TL0–TL4), holding only content-risk-blocked accounts unless an
+	// administrator explicitly overrides.
+	grantImmediately := !snap.ContentRiskBlocked || overrideUnlock
 
 	if hasExisting && existing.Status == BonusGrantStatusPendingUnlock && !grantImmediately {
 		return ClaimRewardPendingUnlock, existing.ID, 0, nil
@@ -398,7 +405,7 @@ func grantOrPendCampaignBenefitLockedTx(
 		}
 
 		unlockTrigger := BonusUnlockTriggerImmediate
-		if overrideUnlock && tier < TrustTierT3 {
+		if overrideUnlock && snap.ContentRiskBlocked {
 			unlockTrigger = BonusUnlockTriggerAdminOverride
 		}
 		if err := creditTopUpQuota(tx, target.Id, quotaInt, nil); err != nil {
@@ -442,7 +449,7 @@ func grantOrPendCampaignBenefitLockedTx(
 		return ClaimRewardGranted, grant.ID, quotaInt, nil
 	}
 
-	// Target is T1/T2 and not admin-overridden -> hold as pending_unlock.
+	// Target is held by active content-risk block and not admin-overridden -> hold as pending_unlock.
 	expireDays := max(cfg.PendingUnlockExpireDays, 1)
 	expiresAt := now + int64(expireDays)*86400
 	if hasExisting {
@@ -1102,11 +1109,11 @@ func PreviewAdminCampaignRewards(benefitType string, userIDs []int, overrideUnlo
 			result.Items = append(result.Items, item)
 			continue
 		}
-		tier, _, err := EvaluateUserTrustTierWithTx(DB, &u, nil)
+		snap, err := EvaluateUserTrustSnapshotWithTx(DB, &u, nil)
 		if err != nil {
 			return nil, err
 		}
-		item.TrustTier = tier
+		item.TrustTier = snap.EffectiveTrustTier
 
 		if item.ExistingStatus == BonusGrantStatusGranted || item.ExistingStatus == BonusGrantStatusSkippedClaimed {
 			item.PredictedOutcome = "skipped_claimed"
@@ -1114,7 +1121,11 @@ func PreviewAdminCampaignRewards(benefitType string, userIDs []int, overrideUnlo
 			result.Items = append(result.Items, item)
 			continue
 		}
-		conflict, err := hasConflictingBenefitClaimTx(DB, benefitType, u.Id, CollectUserBenefitIdentities(&u))
+		identities, err := CollectUserBenefitIdentitiesWithTx(DB, &u)
+		if err != nil {
+			return nil, err
+		}
+		conflict, err := hasConflictingBenefitClaimTx(DB, benefitType, u.Id, identities)
 		if err != nil {
 			return nil, err
 		}
@@ -1125,7 +1136,7 @@ func PreviewAdminCampaignRewards(benefitType string, userIDs []int, overrideUnlo
 			result.Items = append(result.Items, item)
 			continue
 		}
-		if tier == TrustTierT3 || overrideUnlock {
+		if !snap.ContentRiskBlocked || overrideUnlock {
 			item.PredictedOutcome = BonusGrantStatusGranted
 		} else {
 			item.PredictedOutcome = BonusGrantStatusPendingUnlock

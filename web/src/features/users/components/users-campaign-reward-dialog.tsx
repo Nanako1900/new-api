@@ -381,11 +381,11 @@ export function UsersCampaignRewardDialog() {
                 htmlFor='campaign-override-unlock'
                 className='text-sm font-medium'
               >
-                {t('Credit immediately (override T3 unlock gate)')}
+                {t('Credit immediately (override risk hold)')}
               </Label>
               <p className='text-muted-foreground text-xs'>
                 {t(
-                  'When disabled, T1/T2 accounts receive a pending reward that unlocks automatically after LinuxDO verification or a real top-up.'
+                  'Eligible accounts receive activity rewards immediately regardless of trust tier. Enable this only to bypass a content-risk hold.'
                 )}
               </p>
             </div>
@@ -434,7 +434,8 @@ export function UsersCampaignRewardDialog() {
                 </span>
                 <span>·</span>
                 <span>
-                  {t('Immediate')}: {formatNumber(previewSummary.granted, locale)}
+                  {t('Immediate')}:{' '}
+                  {formatNumber(previewSummary.granted, locale)}
                 </span>
                 <span>·</span>
                 <span>
@@ -484,12 +485,16 @@ export function UsersCampaignRewardDialog() {
                       <TableCell>
                         {item.trust_tier > 0 ? (
                           <StatusBadge
-                            variant={item.trust_tier >= 3 ? 'success' : 'neutral'}
+                            variant={
+                              item.trust_tier >= 3 ? 'success' : 'neutral'
+                            }
                             copyable={false}
                             label={`T${item.trust_tier}`}
                           />
                         ) : (
-                          <span className='text-muted-foreground text-xs'>—</span>
+                          <span className='text-muted-foreground text-xs'>
+                            —
+                          </span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -601,7 +606,7 @@ export function UsersCampaignRewardDialog() {
             {overrideUnlock && (
               <p className='border-warning/40 bg-warning/10 text-warning-foreground rounded-md border px-2.5 py-1.5 text-xs font-medium'>
                 {t(
-                  'Unlock override is enabled: T1/T2 accounts will be credited immediately without waiting for T3 verification.'
+                  'Risk hold override is enabled: content-risk-held accounts will also be credited immediately.'
                 )}
               </p>
             )}

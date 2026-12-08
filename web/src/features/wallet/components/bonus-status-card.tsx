@@ -27,7 +27,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatCurrencyAmount } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -110,17 +109,9 @@ export function BonusStatusCard() {
   if (!overview || !overview.enabled) return null
 
   const tierMeta = getTrustTierMeta(overview.trust_tier)
-  const needsLinuxDOUpgrade =
-    !overview.has_linuxdo ||
-    overview.linuxdo_trust_level < overview.linuxdo_min_trust_level
   const visibleGrants = overview.grants.filter(
     (grant) => grant.configured_quota > 0 || grant.status !== 'not_claimed'
   )
-
-  const handleScrollToTopUp = () => {
-    const target = document.querySelector('#wallet-add-funds')
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
 
   return (
     <Card>
@@ -155,38 +146,24 @@ export function BonusStatusCard() {
             </AlertTitle>
             <AlertDescription className='mt-2 space-y-3'>
               <p className='text-sm'>
-                {t(
-                  'Bind a LinuxDO account (TL{{level}}+) or complete at least {{threshold}} in paid orders to automatically unlock all pending bonuses. Current paid progress: {{paid}} / {{threshold}}.',
-                  {
-                    level: overview.linuxdo_min_trust_level,
-                    paid: formatCurrencyAmount(overview.real_paid_cny, 'CNY', {
-                      locale,
-                    }),
-                    threshold: formatCurrencyAmount(
-                      overview.unlock_threshold_cny,
-                      'CNY',
-                      { locale }
-                    ),
-                  }
-                )}
+                {overview.has_linuxdo
+                  ? t(
+                      'Sign in again with your LinuxDO account to refresh verification and automatically unlock pending bonuses.'
+                    )
+                  : t(
+                      'Bind a LinuxDO account to automatically unlock all pending bonuses.'
+                    )}
               </p>
-              <div className='flex flex-wrap gap-2'>
-                {needsLinuxDOUpgrade && (
+              {!overview.has_linuxdo && (
+                <div className='flex flex-wrap gap-2'>
                   <Button
                     size='sm'
                     onClick={() => void navigate({ to: '/profile' })}
                   >
                     {t('Bind LinuxDO to Unlock')}
                   </Button>
-                )}
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={handleScrollToTopUp}
-                >
-                  {t('Top Up to Unlock')}
-                </Button>
-              </div>
+                </div>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -205,6 +182,39 @@ export function BonusStatusCard() {
                       locale
                     )
                   : null
+
+              let claimHint: string | null = null
+              if (grant.status === 'not_claimed') {
+                switch (grant.benefit_type) {
+                  case 'signup_bonus':
+                    claimHint = t(
+                      'Granted automatically to new accounts upon registration'
+                    )
+                    break
+                  case 'high_trust_bonus':
+                    claimHint = t(
+                      'Bind or sign in with LinuxDO (TL{{level}}+) to receive automatically',
+                      { level: overview.linuxdo_min_trust_level }
+                    )
+                    break
+                  case 'post_reply':
+                    claimHint = t(
+                      'Reply with your User ID in promotion threads or redeem an activity code'
+                    )
+                    break
+                  case 'join_group':
+                    claimHint = t(
+                      'Join the community group to claim via activity code or User ID'
+                    )
+                    break
+                }
+              }
+
+              const showLinuxDOBindShortcut =
+                grant.benefit_type === 'high_trust_bonus' &&
+                grant.status === 'not_claimed' &&
+                !overview.has_linuxdo &&
+                overview.pending_total_quota === 0
 
               return (
                 <div
@@ -227,6 +237,21 @@ export function BonusStatusCard() {
                       <p className='text-muted-foreground text-xs'>
                         {t('Unlock before {{date}}', { date: expiresDate })}
                       </p>
+                    )}
+                    {claimHint && (
+                      <p className='text-muted-foreground text-xs leading-relaxed'>
+                        {claimHint}
+                      </p>
+                    )}
+                    {showLinuxDOBindShortcut && (
+                      <Button
+                        variant='link'
+                        size='sm'
+                        className='h-auto p-0 text-xs'
+                        onClick={() => void navigate({ to: '/profile' })}
+                      >
+                        {t('Go to bind LinuxDO')}
+                      </Button>
                     )}
                   </div>
                 </div>
