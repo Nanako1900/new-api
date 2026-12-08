@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -99,9 +99,12 @@ const ANTIGRAVITY = 'Antigravity (Gemini)'
 const ANTIGRAVITY_HINT =
   'Antigravity starts from the terminal button on its CC Switch card. Running agy on its own still signs in with Google.'
 const CODEX_GEMINI_NOTE =
-  'After importing, quit Codex completely and open it again. Gemini is then in its model menu.'
+  'After importing, quit Codex completely, open it again and start a new chat. Gemini is then in its model menu.'
 const CODEX_GEMINI_SIGNED_IN =
-  'Signed in to ChatGPT: before importing, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch, or you will be signed out.'
+  'Signed in to ChatGPT: the easiest way is to sign out and follow "Not signed in" below. To stay signed in, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch before importing.'
+const CODEX_GEMINI_MODEL_DISCOVERY =
+  "If the menu still shows GPT, add the line api_key_model_discovery = true under [features] in Codex's config.toml, then reopen Codex."
+const CODEX_GEMINI_COPY_PROMPT = '(Click to copy a prompt and let AI do it)'
 const CODEX_GEMINI_NOT_SIGNED_IN =
   'Not signed in: if Codex asks you to sign in, choose Sign in another way > Gateway or custom provider.'
 // A key Codex can run on either GPT or Gemini; Codex starts on GPT.
@@ -580,8 +583,67 @@ describe('Codex Gemini model menu note', () => {
 
     expect(
       screen.getAllByRole('listitem').map((item) => item.textContent)
-    ).toEqual([CODEX_GEMINI_SIGNED_IN, CODEX_GEMINI_NOT_SIGNED_IN])
+    ).toEqual([
+      `${CODEX_GEMINI_SIGNED_IN} ${CODEX_GEMINI_MODEL_DISCOVERY} ${CODEX_GEMINI_COPY_PROMPT}`,
+      CODEX_GEMINI_NOT_SIGNED_IN,
+    ])
   })
+
+  it('ends the signed-in step with a copy-prompt button named by its text when Codex runs a Gemini model', async () => {
+    renderDialog(GEMINI_KEY)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Codex' }))
+
+    const signedInStep = screen.getAllByRole('listitem')[0]
+    const copyPrompt = within(signedInStep).getByRole('button', {
+      name: CODEX_GEMINI_COPY_PROMPT,
+    })
+    expect(copyPrompt).toHaveAttribute('type', 'button')
+    expect(signedInStep.lastElementChild).toBe(copyPrompt)
+  })
+
+  it('lets the copy-prompt button text wrap within a narrow dialog', async () => {
+    renderDialog(GEMINI_KEY)
+
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'Codex' }))
+
+    expect(
+      screen.getByRole('button', { name: CODEX_GEMINI_COPY_PROMPT })
+    ).toHaveClass('size-auto', 'max-w-full', 'whitespace-normal')
+  })
+
+  it.each(['clicked', 'focused and activated with Enter'])(
+    'copies the one-paragraph config prompt without importing when the copy-prompt button is %s',
+    async (how) => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      renderDialog(GEMINI_KEY)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('radio', { name: 'Codex' }))
+      await navigator.clipboard.writeText('')
+      const copyPrompt = screen.getByRole('button', {
+        name: CODEX_GEMINI_COPY_PROMPT,
+      })
+
+      if (how === 'clicked') {
+        await user.click(copyPrompt)
+      } else {
+        act(() => copyPrompt.focus())
+        expect(copyPrompt).toHaveFocus()
+        await user.keyboard('{Enter}')
+      }
+
+      await waitFor(async () =>
+        expect(await navigator.clipboard.readText()).toContain(
+          'api_key_model_discovery = true'
+        )
+      )
+      expect(await navigator.clipboard.readText()).not.toContain('\n')
+      expect(open).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('dialog', { name: 'Import to CC Switch' })
+      ).toBeVisible()
+    }
+  )
 
   it.each([
     ['Codex', GPT_KEY],
@@ -595,6 +657,9 @@ describe('Codex Gemini model menu note', () => {
     expect(screen.getByRole('radio', { name: app })).toBeChecked()
     expect(screen.queryByText(CODEX_GEMINI_NOTE)).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: CODEX_GEMINI_COPY_PROMPT })
+    ).not.toBeInTheDocument()
   })
 
   it('hides the note when the Codex primary model goes back to GPT', async () => {
@@ -606,5 +671,8 @@ describe('Codex Gemini model menu note', () => {
 
     expect(screen.queryByText(CODEX_GEMINI_NOTE)).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: CODEX_GEMINI_COPY_PROMPT })
+    ).not.toBeInTheDocument()
   })
 })

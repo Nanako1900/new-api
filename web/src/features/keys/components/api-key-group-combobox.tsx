@@ -20,6 +20,7 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { GroupRatioBadge, GroupRatioHint } from '@/components/group-badge'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -139,7 +140,14 @@ export function ApiKeyGroupCombobox({
         ) : (
           <span className='flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 sm:gap-3'>
             <span className='min-w-0'>
-              <span className='block truncate font-medium'>{triggerLabel}</span>
+              <span className='flex min-w-0 items-center gap-2'>
+                <span className='min-w-0 truncate font-medium'>
+                  {triggerLabel}
+                </span>
+                <GroupRatioBadge
+                  ratio={isAutoSelected ? undefined : selectedOption?.ratio}
+                />
+              </span>
               {selectedOption?.desc && (
                 <span className='text-muted-foreground block truncate text-[11px] sm:text-xs'>
                   {selectedOption.desc}
@@ -163,7 +171,9 @@ export function ApiKeyGroupCombobox({
       </PopoverTrigger>
       <PopoverContent
         className={cn(
-          'data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 overflow-hidden rounded-xl p-0 shadow-lg data-closed:duration-75 data-open:duration-100',
+          // Capped at the room beside the trigger: only the option list
+          // shrinks, so the search box and the hint stay in view.
+          'data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 max-h-(--available-height) overflow-hidden rounded-xl p-0 shadow-lg data-closed:duration-75 data-open:duration-100',
           isCompact
             ? 'w-[max(var(--anchor-width),20rem)]'
             : 'w-[var(--anchor-width)]'
@@ -173,7 +183,7 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <Command shouldFilter={false}>
+        <Command className='min-h-0' shouldFilter={false}>
           <CommandInput
             placeholder={t('Search...')}
             value={searchValue}
@@ -192,7 +202,10 @@ export function ApiKeyGroupCombobox({
                     data-auto-group-effect={isAutoOption ? 'option' : undefined}
                     onSelect={() => handleSelect(option.value)}
                     className={cn(
-                      'data-[selected=true]:bg-muted flex-wrap items-start gap-3 rounded-lg px-3 py-3 transition-colors',
+                      // The leading Check marks the selection, so hide the
+                      // item's own trailing tick: it would wrap to a blank
+                      // row below the full-width price badge.
+                      'data-[selected=true]:bg-muted flex-wrap items-start gap-3 rounded-lg px-3 py-3 transition-colors [&>svg:last-child]:hidden',
                       isAutoOption &&
                         cn(
                           AUTO_GROUP_FRAME_CLASS_NAME,
@@ -213,8 +226,13 @@ export function ApiKeyGroupCombobox({
                       )}
                     />
                     <span className='min-w-0 flex-1'>
-                      <span className='block truncate font-medium'>
-                        {option.label}
+                      <span className='flex min-w-0 items-center gap-2'>
+                        <span className='min-w-0 truncate font-medium'>
+                          {option.label}
+                        </span>
+                        <GroupRatioBadge
+                          ratio={isAutoOption ? undefined : option.ratio}
+                        />
                       </span>
                       {option.desc && (
                         <span className='text-muted-foreground block truncate text-xs'>
@@ -245,6 +263,7 @@ export function ApiKeyGroupCombobox({
             </CommandGroup>
           </CommandList>
         </Command>
+        <GroupRatioHint className='text-muted-foreground block shrink-0 border-t px-3 py-2 text-xs' />
       </PopoverContent>
     </Popover>
   )

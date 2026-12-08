@@ -21,6 +21,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -209,6 +210,7 @@ export function CCSwitchDialog(props: Props) {
   // Codex on a Gemini model gets its own card name, to tell it apart from a
   // GPT card, and a note on picking Gemini in Codex's model menu.
   const codexOnGemini = app === 'codex' && models.model.startsWith('gemini-')
+  const copyPromptLabel = t('(Click to copy a prompt and let AI do it)')
   // The name follows the primary model until the user edits it.
   const defaultName = codexOnGemini
     ? 'MeowAPI Codex Gemini'
@@ -363,14 +365,28 @@ export function CCSwitchDialog(props: Props) {
               <div className='text-muted-foreground space-y-1 text-xs'>
                 <p>
                   {t(
-                    'After importing, quit Codex completely and open it again. Gemini is then in its model menu.'
+                    'After importing, quit Codex completely, open it again and start a new chat. Gemini is then in its model menu.'
                   )}
                 </p>
                 <ul className='list-disc space-y-1 ps-4'>
                   <li>
                     {t(
-                      'Signed in to ChatGPT: before importing, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch, or you will be signed out.'
-                    )}
+                      'Signed in to ChatGPT: the easiest way is to sign out and follow "Not signed in" below. To stay signed in, turn on Settings > App config > Codex > Keep official login for direct switches in CC Switch before importing.'
+                    )}{' '}
+                    {t(
+                      "If the menu still shows GPT, add the line api_key_model_discovery = true under [features] in Codex's config.toml, then reopen Codex."
+                    )}{' '}
+                    {/* Signed-in Codex can skip the provider's model list. */}
+                    <CopyButton
+                      value={t(
+                        'Please edit my Codex config file, which is .codex/config.toml in my user folder. Back it up first, then add the line api_key_model_discovery = true under [features]. If [features] already exists, add the line under it and do not create a second one; if not, create it at the end of the file. If the line is already there, make sure its value is true. Do not change anything else, and do not show any keys from the file. When you are done, remind me to quit Codex completely, open it again and start a new chat. If you cannot edit files directly, walk me through it step by step.'
+                      )}
+                      aria-label={copyPromptLabel}
+                      className='text-primary hover:text-primary size-auto max-w-full gap-1 rounded-sm p-0 text-start text-xs font-normal whitespace-normal underline underline-offset-2 hover:bg-transparent dark:hover:bg-transparent'
+                      iconClassName='size-3'
+                    >
+                      {copyPromptLabel}
+                    </CopyButton>
                   </li>
                   <li>
                     {t(
