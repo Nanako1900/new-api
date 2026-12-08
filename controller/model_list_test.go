@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -491,6 +492,143 @@ func TestListModelsTokenLimitUsesResolvedCustomAutoGroups(t *testing.T) {
 	require.Empty(t, anthropicResponse.Data)
 	require.Empty(t, anthropicResponse.FirstID)
 	require.Empty(t, anthropicResponse.LastID)
+}
+
+func requestOpenAIModelList(t *testing.T, target string, group string, tokenModelLimit map[string]bool) map[string]json.RawMessage {
+	t.Helper()
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, target, nil)
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
+	if tokenModelLimit != nil {
+		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
+		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, tokenModelLimit)
+	}
+
+	ListModels(ctx, constant.ChannelTypeOpenAI)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response map[string]json.RawMessage
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	return response
+}
+
+func TestListModelsAddsCodexGeminiCatalog(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	db := setupModelListControllerTestDB(t)
+
+	type catalogEntry struct {
+		Slug        string `json:"slug"`
+		DisplayName string `json:"display_name"`
+	}
+	requiredFields := []string{
+		"slug", "display_name", "supported_reasoning_levels", "shell_type", "visibility", "supported_in_api",
+		"priority", "base_instructions", "support_verbosity", "truncation_policy", "experimental_supported_tools",
+	}
+
+	cases := []struct {
+		name            string
+		models          []string
+		tokenModelLimit map[string]bool
+		query           string
+		wantCatalog     []catalogEntry
+	}{
+		{
+			name: "gemini key with client version",
+			models: []string{
+				"gemini-3.8-flash", "gemini-4-image", "gemini-3.10-pro", "gemini-4-carbon",
+				"gemini-3.1-flash-lite-preview", "gemini-4-neon",
+			},
+			query: "?client_version=0.174.0",
+			wantCatalog: []catalogEntry{
+				{Slug: "gemini-4-neon", DisplayName: "Gemini 4 Neon"},
+				{Slug: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon"},
+				{Slug: "gemini-3.10-pro", DisplayName: "Gemini 3.10 Pro"},
+				{Slug: "gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash"},
+			},
+		},
+		{
+			name:   "gemini key without client version",
+			models: []string{"gemini-4-neon", "gemini-3.8-flash"},
+		},
+		{
+			name:   "gemini key with empty client version",
+			models: []string{"gemini-4-neon", "gemini-3.8-flash"},
+			query:  "?client_version=",
+		},
+		{
+			name:   "gpt key",
+			models: []string{"gpt-5.2", "gpt-5.2-codex"},
+			query:  "?client_version=0.174.0",
+		},
+		{
+			name:   "gpt and gemini key",
+			models: []string{"gpt-5.2", "gemini-4-neon"},
+			query:  "?client_version=0.174.0",
+		},
+		{
+			name:   "codex and gemini key",
+			models: []string{"codex-mini-latest", "gemini-4-neon"},
+			query:  "?client_version=0.174.0",
+		},
+		{
+			name:            "token limited to one gemini",
+			models:          []string{"gpt-5.2", "gemini-4-neon", "gemini-3.8-flash"},
+			tokenModelLimit: map[string]bool{"gemini-3.8-flash": true},
+			query:           "?client_version=0.174.0",
+			wantCatalog:     []catalogEntry{{Slug: "gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash"}},
+		},
+		{
+			name:   "only non-chat gemini",
+			models: []string{"gemini-4-image", "gemini-3.1-flash-lite-preview", "gemini-embedding-001"},
+			query:  "?client_version=0.174.0",
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			group := fmt.Sprintf("codex-catalog-%d", i)
+			abilities := make([]model.Ability, 0, len(tc.models))
+			for _, modelName := range tc.models {
+				abilities = append(abilities, model.Ability{Group: group, Model: modelName, ChannelId: 1, Enabled: true})
+			}
+			require.NoError(t, db.Create(&abilities).Error)
+
+			baseline := requestOpenAIModelList(t, "/v1/models", group, tc.tokenModelLimit)
+			response := requestOpenAIModelList(t, "/v1/models"+tc.query, group, tc.tokenModelLimit)
+
+			assert.JSONEq(t, `true`, string(response["success"]))
+			assert.JSONEq(t, `"list"`, string(response["object"]))
+			assert.JSONEq(t, string(baseline["data"]), string(response["data"]))
+			assert.NotContains(t, baseline, "models")
+
+			if tc.wantCatalog == nil {
+				assert.NotContains(t, response, "models")
+				return
+			}
+
+			var catalog []catalogEntry
+			require.NoError(t, common.Unmarshal(response["models"], &catalog))
+			assert.Equal(t, tc.wantCatalog, catalog)
+
+			var rawCatalog []map[string]json.RawMessage
+			require.NoError(t, common.Unmarshal(response["models"], &rawCatalog))
+			for index, entry := range rawCatalog {
+				for _, field := range requiredFields {
+					assert.Contains(t, entry, field)
+				}
+				assert.JSONEq(t, fmt.Sprintf("%d", index+1), string(entry["priority"]))
+				assert.JSONEq(t, `[]`, string(entry["experimental_supported_tools"]))
+				assert.JSONEq(t, `false`, string(entry["support_verbosity"]))
+
+				var baseInstructions string
+				require.NoError(t, common.Unmarshal(entry["base_instructions"], &baseInstructions))
+				assert.NotEmpty(t, baseInstructions)
+				assert.NotContains(t, baseInstructions, "\r")
+			}
+		})
+	}
 }
 
 func TestSetupLoginDoesNotTouchPasswordWhenPasswordFieldOmitted(t *testing.T) {

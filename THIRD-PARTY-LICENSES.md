@@ -351,6 +351,16 @@ purpose, commercial or non-commercial, and by any means.
 
 For more information, please refer to https://unlicense.org/
 
+## Embedded Third-Party Files
+
+| File                                 | Upstream                                           | Version                  | License    |
+|--------------------------------------|----------------------------------------------------|--------------------------|------------|
+| `controller/codex_catalog_prompt.md` | `openai/codex` `codex-rs/models-manager/prompt.md` | `rust-v0.174.0-alpha.17` | Apache-2.0 |
+
+Source: https://github.com/openai/codex/blob/rust-v0.174.0-alpha.17/codex-rs/models-manager/prompt.md
+
+Copied unmodified and embedded in the backend binary as `base_instructions` of the Codex model catalog returned by `GET /v1/models`. Copyright 2025 OpenAI. The Apache-2.0 text is under License Texts, and the upstream NOTICE entry is reproduced in `NOTICE`.
+
 ## moejs Bundled Notices
 
 [moejs v0.1.0 — THIRD_PARTY_NOTICES, sections 1–4](https://github.com/MoeForge/moejs/blob/v0.1.0/THIRD_PARTY_NOTICES)
