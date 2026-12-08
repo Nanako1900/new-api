@@ -184,7 +184,11 @@ func Redeem(key string, userId int) (quota int, err error) {
 				if findErr == nil && (existingGrant.Status == BonusGrantStatusGranted || existingGrant.Status == BonusGrantStatusSkippedClaimed) {
 					return ErrRedemptionCampaignClaimed
 				}
-				claimed, err := ClaimBenefitIdentitiesWithTx(tx, redemption.CampaignKey, userId, CollectUserBenefitIdentities(&user), now)
+				identities, err := CollectUserBenefitIdentitiesWithTx(tx, &user)
+				if err != nil {
+					return err
+				}
+				claimed, err := ClaimBenefitIdentitiesWithTx(tx, redemption.CampaignKey, userId, identities, now)
 				if err != nil {
 					return err
 				}

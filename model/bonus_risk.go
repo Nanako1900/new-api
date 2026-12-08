@@ -28,6 +28,7 @@ const (
 	BenefitIdentityDiscord        = "discord"
 	BenefitIdentityWeChat         = "wechat"
 	BenefitIdentityOIDC           = "oidc"
+	BenefitIdentityCustomOAuth    = "custom_oauth"
 
 	BonusGrantStatusNotClaimed     = "not_claimed"
 	BonusGrantStatusPendingUnlock  = "pending_unlock"
@@ -213,6 +214,46 @@ func CollectUserBenefitIdentities(user *User) []BenefitIdentity {
 	return slices.Compact(identities)
 }
 
+// CollectUserBenefitIdentitiesWithTx extends CollectUserBenefitIdentities with
+// custom OAuth bindings stored in user_oauth_bindings so custom OAuth accounts
+// share lifetime deduplication with built-in providers.
+func CollectUserBenefitIdentitiesWithTx(tx *gorm.DB, user *User) ([]BenefitIdentity, error) {
+	identities := CollectUserBenefitIdentities(user)
+	if tx == nil || user == nil || user.Id <= 0 || !tx.Migrator().HasTable(&UserOAuthBinding{}) {
+		return identities, nil
+	}
+	var bindings []struct {
+		ProviderId     int
+		ProviderUserId string
+	}
+	if err := tx.Model(&UserOAuthBinding{}).
+		Select("provider_id", "provider_user_id").
+		Where("user_id = ?", user.Id).
+		Find(&bindings).Error; err != nil {
+		return nil, err
+	}
+	if len(bindings) == 0 {
+		return identities, nil
+	}
+	for _, b := range bindings {
+		subject := strings.TrimSpace(b.ProviderUserId)
+		if b.ProviderId <= 0 || subject == "" {
+			continue
+		}
+		identities = append(identities, BenefitIdentity{
+			Kind: BenefitIdentityCustomOAuth,
+			Hash: BenefitIdentityHash(BenefitIdentityCustomOAuth, strconv.Itoa(b.ProviderId)+":"+subject),
+		})
+	}
+	slices.SortFunc(identities, func(a, b BenefitIdentity) int {
+		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Hash, b.Hash)
+	})
+	return slices.Compact(identities), nil
+}
+
 func hasConflictingBenefitClaimTx(tx *gorm.DB, benefitType string, userID int, identities []BenefitIdentity) (bool, error) {
 	for _, id := range identities {
 		var existing BenefitClaim
@@ -285,7 +326,10 @@ func SyncGrantedBenefitIdentitiesWithTx(tx *gorm.DB, user *User, now int64) ([]s
 	if len(grants) == 0 {
 		return nil, nil
 	}
-	identities := CollectUserBenefitIdentities(user)
+	identities, err := CollectUserBenefitIdentitiesWithTx(tx, user)
+	if err != nil {
+		return nil, err
+	}
 	var conflicts []string
 	for _, grant := range grants {
 		for _, id := range identities {
@@ -389,20 +433,22 @@ func EvaluateAndGrantSignupBonusesTx(tx *gorm.DB, user *User, ctx SignupBonusCon
 		source = BonusSourceSignup
 	}
 
-	linuxDOHealthy := ctx.LinuxDOVerified &&
+	linuxDOActive := ctx.LinuxDOVerified &&
 		ctx.LinuxDOActive &&
 		!ctx.LinuxDOSilenced &&
-		strings.TrimSpace(user.LinuxDOId) != "" &&
-		ctx.LinuxDOTrustLevel >= cfg.LinuxDOMinTrustLevelForBonus
+		strings.TrimSpace(user.LinuxDOId) != ""
+	linuxDOHealthy := linuxDOActive && ctx.LinuxDOTrustLevel >= cfg.LinuxDOMinTrustLevelForBonus
 
-	linuxDOActive := ctx.LinuxDOVerified && ctx.LinuxDOActive && !ctx.LinuxDOSilenced
 	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, user, &linuxDOActive)
 	if err != nil {
 		return summary, err
 	}
 	tier := trustSnap.EffectiveTrustTier
 
-	identities := CollectUserBenefitIdentities(user)
+	identities, err := CollectUserBenefitIdentitiesWithTx(tx, user)
+	if err != nil {
+		return summary, err
+	}
 
 	// 1. Base sign-up bonus (¥1 equivalent)
 	if cfg.SignupBonusQuota > 0 {
@@ -435,7 +481,7 @@ func EvaluateAndGrantSignupBonusesTx(tx *gorm.DB, user *User, ctx SignupBonusCon
 			})
 		} else {
 			immediate := false
-			if tier == TrustTierT3 {
+			if tier == TrustTierT3 || linuxDOActive {
 				immediate = true
 			} else if tier == TrustTierT2 && !cfg.HighPressureMode && cfg.SubnetSignupBonusLimit7d > 0 && registerNet != "" {
 				if err := lockBonusRegisterNetworkTx(tx, registerNet); err != nil {
@@ -639,11 +685,11 @@ func OnLinuxDOVerifiedWithTx(tx *gorm.DB, userID int, linuxDOID string, trustLev
 	}
 	summary.SyncConflicts = conflicts
 
-	if !active || silenced || strings.TrimSpace(user.LinuxDOId) == "" || trustLevel < cfg.LinuxDOMinTrustLevelForBonus {
+	if !active || silenced || strings.TrimSpace(user.LinuxDOId) == "" {
 		return summary, nil
 	}
-	linuxDOHealthy := true
-	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, &user, &linuxDOHealthy)
+	linuxDOActive := true
+	trustSnap, err := EvaluateUserTrustSnapshotWithTx(tx, &user, &linuxDOActive)
 	if err != nil {
 		return summary, err
 	}
@@ -656,8 +702,9 @@ func OnLinuxDOVerifiedWithTx(tx *gorm.DB, userID int, linuxDOID string, trustLev
 		source = BonusSourceLinuxDOBind
 	}
 
-	// Grant high_trust_bonus if this user has no record for it yet.
-	if cfg.HighTrustBonusQuota > 0 {
+	// Grant high_trust_bonus when this LinuxDO account meets the configured minimum
+	// trust level and has no record for it yet.
+	if cfg.HighTrustBonusQuota > 0 && trustLevel >= cfg.LinuxDOMinTrustLevelForBonus {
 		var existing UserBonusGrant
 		err := tx.Where("user_id = ? AND benefit_type = ?", user.Id, BenefitTypeHighTrust).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -667,7 +714,10 @@ func OnLinuxDOVerifiedWithTx(tx *gorm.DB, userID int, linuxDOID string, trustLev
 			} else if int64(user.Quota) > common.MaxWalletQuota-cfg.HighTrustBonusQuota {
 				common.SysError(common.LogText("deferring high_trust_bonus for user %d: wallet ceiling reached", user.Id))
 			} else {
-				identities := CollectUserBenefitIdentities(&user)
+				identities, idErr := CollectUserBenefitIdentitiesWithTx(tx, &user)
+				if idErr != nil {
+					return summary, idErr
+				}
 				claimed, claimErr := ClaimBenefitIdentitiesWithTx(tx, BenefitTypeHighTrust, user.Id, identities, now)
 				if claimErr != nil {
 					return summary, claimErr
@@ -800,7 +850,10 @@ func unlockPendingBonusGrantsLockedTx(tx *gorm.DB, user *User, trigger string, s
 	if len(pending) == 0 {
 		return summary, nil
 	}
-	identities := CollectUserBenefitIdentities(user)
+	identities, err := CollectUserBenefitIdentitiesWithTx(tx, user)
+	if err != nil {
+		return summary, err
+	}
 	for i := range pending {
 		grant := &pending[i]
 		if grant.UnlockExpiresAt > 0 && grant.UnlockExpiresAt < now {

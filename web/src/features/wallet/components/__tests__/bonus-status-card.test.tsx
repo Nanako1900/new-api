@@ -128,11 +128,11 @@ describe('BonusStatusCard', () => {
     })
   })
 
-  test('renders pending unlock alert with LinuxDO bind CTA and 4 bonus buckets', async () => {
+  test('renders pending unlock alert with LinuxDO bind CTA, hides top-up unlock copy, and shows bucket hints', async () => {
     const user = userEvent.setup()
     vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
       success: true,
-      data: makeOverview(),
+      data: makeOverview({ linuxdo_min_trust_level: 2 }),
     })
 
     renderCard()
@@ -146,11 +146,85 @@ describe('BonusStatusCard', () => {
     expect(screen.getByText('Post Reply Bonus')).toBeInTheDocument()
     expect(screen.getByText('Community Group Bonus')).toBeInTheDocument()
     expect(screen.getByText('Pending Unlock')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Bind a LinuxDO account to automatically unlock all pending bonuses.'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Top Up to Unlock' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/paid orders/i)).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Bind or sign in with LinuxDO (TL2+) to receive automatically'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Reply with your User ID in promotion threads or redeem an activity code'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Join the community group to claim via activity code or User ID'
+      )
+    ).toBeInTheDocument()
 
     const bindBtn = screen.getByRole('button', {
       name: 'Bind LinuxDO to Unlock',
     })
     await user.click(bindBtn)
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/profile' })
+  })
+
+  test('shows LinuxDO bind shortcut on unclaimed high-trust card when no pending banner is shown', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(walletApi, 'getUserBonusOverview').mockResolvedValue({
+      success: true,
+      data: makeOverview({
+        trust_tier: 3,
+        has_linuxdo: false,
+        pending_total_quota: 0,
+        granted_total_quota: 0,
+        grants: [
+          {
+            benefit_type: 'signup_bonus',
+            configured_quota: 200000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+          {
+            benefit_type: 'high_trust_bonus',
+            configured_quota: 200000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+          {
+            benefit_type: 'post_reply',
+            configured_quota: 300000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+          {
+            benefit_type: 'join_group',
+            configured_quota: 300000,
+            quota: 0,
+            status: 'not_claimed',
+          },
+        ],
+      }),
+    })
+
+    renderCard()
+
+    expect(
+      await screen.findByText(
+        'Granted automatically to new accounts upon registration'
+      )
+    ).toBeInTheDocument()
+    const shortcut = screen.getByRole('button', { name: 'Go to bind LinuxDO' })
+    await user.click(shortcut)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/profile' })
   })
 

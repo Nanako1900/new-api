@@ -78,7 +78,11 @@ func CreateUserOAuthBinding(binding *UserOAuthBinding) error {
 	}
 
 	binding.CreatedAt = time.Now()
-	return DB.Create(binding).Error
+	if err := DB.Create(binding).Error; err != nil {
+		return err
+	}
+	InvalidateUserRelayRiskStatus(binding.UserId)
+	return nil
 }
 
 // CreateUserOAuthBindingWithTx creates a new OAuth binding within a transaction
@@ -126,12 +130,20 @@ func UpdateUserOAuthBinding(userId, providerId int, newProviderUserId string) er
 	}
 
 	// Update existing binding
-	return DB.Model(&binding).Update("provider_user_id", newProviderUserId).Error
+	if err := DB.Model(&binding).Update("provider_user_id", newProviderUserId).Error; err != nil {
+		return err
+	}
+	InvalidateUserRelayRiskStatus(userId)
+	return nil
 }
 
 // DeleteUserOAuthBinding deletes an OAuth binding
 func DeleteUserOAuthBinding(userId, providerId int) error {
-	return DB.Where("user_id = ? AND provider_id = ?", userId, providerId).Delete(&UserOAuthBinding{}).Error
+	if err := DB.Where("user_id = ? AND provider_id = ?", userId, providerId).Delete(&UserOAuthBinding{}).Error; err != nil {
+		return err
+	}
+	InvalidateUserRelayRiskStatus(userId)
+	return nil
 }
 
 func deleteUserOAuthBindingsByUserId(tx *gorm.DB, userId int) error {

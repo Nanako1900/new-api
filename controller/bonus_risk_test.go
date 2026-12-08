@@ -138,6 +138,7 @@ func setupBonusRiskTestDB(t *testing.T) *gorm.DB {
 		&model.AuditLog{},
 		&model.BenefitClaim{},
 		&model.UserBonusGrant{},
+		&model.UserRiskProfile{},
 	))
 
 	oldDB, oldLogDB := model.DB, model.LOG_DB
@@ -569,6 +570,120 @@ func TestBonusRiskLinuxDOSignupBindCrossPathAndPaymentUnlock(t *testing.T) {
 	var ceilGrant model.UserBonusGrant
 	require.NoError(t, db.Where("user_id = ? AND benefit_type = ?", uCeil.Id, model.BenefitTypeSignup).First(&ceilGrant).Error)
 	assert.Equal(t, model.BonusGrantStatusPendingUnlock, ceilGrant.Status)
+
+	// 8. All active LinuxDO users (TL0–TL4) receive signup_bonus immediately even under
+	// HighPressureMode and shared IPs, while high_trust_bonus requires TL >= min (e.g. TL2+).
+	cfg := operation_setting.GetBonusRiskSetting()
+	cfg.LinuxDOMinTrustLevelForBonus = 2
+	cfg.HighPressureMode = true
+
+	cTL0, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cTL0.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/linuxdo", nil)
+	cTL0.Request.RemoteAddr = "203.0.113.70:1234"
+	uTL0, _, err := findOrCreateOAuthUser(cTL0, provider, &oauth.OAuthUser{
+		ProviderUserID: "ld-tl0",
+		Username:       "ld_tl0_user",
+		DisplayName:    "LD TL0",
+		Extra:          map[string]any{"trust_level": 0, "active": true, "silenced": false},
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, 100000, uTL0.Quota) // instant signup_bonus only
+
+	// Second LinuxDO (TL1) from the exact same IP under HighPressureMode still gets instant signup_bonus without high_trust_bonus.
+	cTL1, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cTL1.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/linuxdo", nil)
+	cTL1.Request.RemoteAddr = "203.0.113.70:1234"
+	uTL1, _, err := findOrCreateOAuthUser(cTL1, provider, &oauth.OAuthUser{
+		ProviderUserID: "ld-tl1",
+		Username:       "ld_tl1_user",
+		DisplayName:    "LD TL1",
+		Extra:          map[string]any{"trust_level": 1, "active": true, "silenced": false},
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, 100000, uTL1.Quota)
+
+	// LinuxDO TL2 gets BOTH signup_bonus (100000) + high_trust_bonus (300000).
+	cTL2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cTL2.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/linuxdo", nil)
+	cTL2.Request.RemoteAddr = "203.0.113.70:1234"
+	uTL2, _, err := findOrCreateOAuthUser(cTL2, provider, &oauth.OAuthUser{
+		ProviderUserID: "ld-tl2",
+		Username:       "ld_tl2_user",
+		DisplayName:    "LD TL2",
+		Extra:          map[string]any{"trust_level": 2, "active": true, "silenced": false},
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, 400000, uTL2.Quota)
+
+	// Email T1 user with pending signup_bonus binds LinuxDO TL1 -> unlocks signup_bonus immediately
+	// without high_trust_bonus; upgrading to TL2 on subsequent LinuxDO login grants high_trust_bonus.
+	uEmailBindTL1 := model.User{Username: "email_bind_tl1", Password: "Password123!", DisplayName: "EmailBindTL1", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, RegisterIP: "203.0.113.71"}
+	require.NoError(t, service.CompleteEmailRegistration(createVerifiedEmailRegFlow(t, "bindtl1@custom-bind.io"), &uEmailBindTL1, 0, nil))
+	assert.Equal(t, 0, uEmailBindTL1.Quota)
+
+	var tl1UnlockSummary *model.BonusMutationSummary
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", uEmailBindTL1.Id).Update("linux_do_id", "ld-upgrade-1").Error; err != nil {
+			return err
+		}
+		var err error
+		tl1UnlockSummary, err = model.OnLinuxDOVerifiedWithTx(tx, uEmailBindTL1.Id, "ld-upgrade-1", 1, true, false, true)
+		return err
+	}))
+	require.NotNil(t, tl1UnlockSummary)
+	assert.Equal(t, 100000, tl1UnlockSummary.CreditedQuota)
+
+	var tl2UpgradeSummary *model.BonusMutationSummary
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		tl2UpgradeSummary, err = model.OnLinuxDOVerifiedWithTx(tx, uEmailBindTL1.Id, "ld-upgrade-1", 2, true, false, false)
+		return err
+	}))
+	require.NotNil(t, tl2UpgradeSummary)
+	assert.Equal(t, 300000, tl2UpgradeSummary.CreditedQuota)
+
+	cfg.HighPressureMode = false
+	cfg.LinuxDOMinTrustLevelForBonus = 1
+
+	// 9. Custom OAuth (GenericOAuthProvider / user_oauth_bindings) without email gets T2 (40),
+	// instant first-IP signup_bonus, and lifetime custom_oauth deduplication across delete/recreate.
+	customProvider := oauth.NewGenericOAuthProvider(&model.CustomOAuthProvider{
+		Id:   99,
+		Name: "Nanako",
+		Slug: "nanako",
+	})
+	cCustom1, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cCustom1.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/custom/nanako", nil)
+	cCustom1.Request.RemoteAddr = "198.51.100.80:1234"
+	uCustom1, _, err := findOrCreateOAuthUser(cCustom1, customProvider, &oauth.OAuthUser{
+		ProviderUserID: "nanako-uid-1",
+		Username:       "nanako_user_1",
+		DisplayName:    "Nanako User 1",
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, 100000, uCustom1.Quota)
+	snapCustom1, err := model.EvaluateUserTrustSnapshotWithTx(db, uCustom1, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 40, snapCustom1.TrustScore)
+	assert.Equal(t, model.TrustTierT2, snapCustom1.EffectiveTrustTier)
+	assert.Contains(t, snapCustom1.Signals, model.TrustSignalOAuthIdentity)
+
+	// Unbind and re-register with the exact same custom OAuth subject -> deduplicated (0 quota, duplicate penalty).
+	require.NoError(t, model.DeleteUserOAuthBinding(uCustom1.Id, 99))
+	cCustom2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cCustom2.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/custom/nanako", nil)
+	cCustom2.Request.RemoteAddr = "198.51.100.81:1234"
+	uCustom2, _, err := findOrCreateOAuthUser(cCustom2, customProvider, &oauth.OAuthUser{
+		ProviderUserID: "nanako-uid-1",
+		Username:       "nanako_user_2",
+		DisplayName:    "Nanako User 2",
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, 0, uCustom2.Quota)
+	snapCustom2, err := model.EvaluateUserTrustSnapshotWithTx(db, uCustom2, nil)
+	require.NoError(t, err)
+	assert.True(t, snapCustom2.DuplicateIdentityHit)
+	assert.Equal(t, 15, snapCustom2.TrustScore)
 }
 
 func TestBonusRiskDatabaseMatrix(t *testing.T) {
@@ -611,7 +726,7 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				// Clean target tables on shared external DBs before each subtest.
 				for _, tbl := range []string{
 					"affiliate_invitee_claims", "affiliate_graph_locks", "affiliate_changes", "benefit_claims", "user_bonus_grants",
-					"redemptions", "top_ups", "payment_settlements", "affiliate_orders",
+					"user_oauth_bindings", "redemptions", "top_ups", "payment_settlements", "affiliate_orders",
 					"affiliate_accounts", "affiliate_entries", "logs", "users",
 				} {
 					_ = db.Migrator().DropTable(tbl)
@@ -664,6 +779,7 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 					&model.AffiliateInviteeClaim{},
 					&model.Redemption{},
 					&model.Log{},
+					&model.UserOAuthBinding{},
 					&model.BenefitClaim{},
 					&model.UserBonusGrant{},
 				}
@@ -840,6 +956,36 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				var code2Check model.Redemption
 				require.NoError(t, db.First(&code2Check, code2.Id).Error)
 				assert.Equal(t, common.RedemptionCodeStatusEnabled, code2Check.Status)
+
+				// Pure email T2 user receives post_reply immediately via promoter claim across all dialects.
+				emailClaimRes, err := model.ClaimAffiliateInvitee(promoter.Id, selfBinder.Id, "linux.do #2", "198.51.100.10")
+				require.NoError(t, err)
+				assert.Equal(t, model.PromoterClaimResultExistingRewarded, emailClaimRes.ResultCode)
+				assert.Equal(t, model.ClaimRewardGranted, emailClaimRes.RewardStatus)
+
+				// Custom OAuth user without email gets T2 (40), instant first-IP signup_bonus, and custom_oauth dedup.
+				customUser := model.User{
+					Username: "mat_custom", Password: "pw", DisplayName: "Custom",
+					AffCode: "MC01", RegisterIP: "192.0.2.90", Status: common.UserStatusEnabled, AuthVersion: 1,
+				}
+				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+					if err := tx.Create(&customUser).Error; err != nil {
+						return err
+					}
+					if err := model.CreateUserOAuthBindingWithTx(tx, &model.UserOAuthBinding{
+						UserId: customUser.Id, ProviderId: 55, ProviderUserId: "mat-nanako-1",
+					}); err != nil {
+						return err
+					}
+					summary, err := model.EvaluateAndGrantSignupBonusesTx(tx, &customUser, model.SignupBonusContext{Source: model.BonusSourceSignup})
+					require.NoError(t, err)
+					assert.Equal(t, 100000, summary.CreditedQuota)
+					return nil
+				}))
+				customSnap, err := model.EvaluateUserTrustSnapshotWithTx(db, &customUser, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 40, customSnap.TrustScore)
+				assert.Equal(t, model.TrustTierT2, customSnap.EffectiveTrustTier)
 			})
 		}
 	}
@@ -978,8 +1124,8 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	ClaimAffiliateInvitee(cUnauth)
 	assert.Equal(t, http.StatusForbidden, wUnauth.Code)
 
-	// Grant promoter permission (daily=3, monthly=10)
-	require.NoError(t, model.SetPromoterClaimSettings(promoter.Id, 1, 3, 10, common.RoleRootUser))
+	// Grant promoter permission (daily=4, monthly=10)
+	require.NoError(t, model.SetPromoterClaimSettings(promoter.Id, 1, 4, 10, common.RoleRootUser))
 
 	// Same-subnet self-dealing blocked
 	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetSameSubnet.Id, "self", "203.0.113.10")
@@ -1008,20 +1154,20 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	require.True(t, c1Resp.Success)
 	assert.Equal(t, model.PromoterClaimResultBoundAndRewarded, c1Resp.Data.ResultCode)
 	assert.Equal(t, "张三***", c1Resp.Data.TargetDisplayNameMasked)
-	assert.Equal(t, 2, c1Resp.Data.RemainingDailyQuota)
+	assert.Equal(t, 3, c1Resp.Data.RemainingDailyQuota)
 
 	// Claim #2: Already-mine T3 -> already_your_invitee_rewarded; re-claim is idempotent & does NOT burn quota
 	resMine, err := model.ClaimAffiliateInvitee(promoter.Id, targetAlreadyMine.Id, "linux.do #11", "198.51.100.10")
 	require.NoError(t, err)
 	assert.Equal(t, model.PromoterClaimResultExistingRewarded, resMine.ResultCode)
-	assert.Equal(t, 1, resMine.RemainingDailyQuota)
+	assert.Equal(t, 2, resMine.RemainingDailyQuota)
 
 	resMineDup, err := model.ClaimAffiliateInvitee(promoter.Id, targetAlreadyMine.Id, "dup", "198.51.100.10")
 	require.NoError(t, err)
 	assert.Equal(t, model.PromoterClaimResultAlreadyCompleted, resMineDup.ResultCode)
-	assert.Equal(t, 1, resMineDup.RemainingDailyQuota)
+	assert.Equal(t, 2, resMineDup.RemainingDailyQuota)
 
-	// Claim #3: Fresh unbound T2 -> bound_and_pending (exhausts daily limit=3)
+	// Claim #3: Fresh unbound pure-email T2 -> bound_and_rewarded immediately without LinuxDO binding
 	targetUnboundT2 := model.User{
 		Username: "unbound_t2", Password: "pw", DisplayName: "UnboundT2",
 		Email: "unbound_t2@qq.com", AffCode: "UT02", RegisterIP: "192.0.2.20",
@@ -1030,10 +1176,26 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	require.NoError(t, db.Create(&targetUnboundT2).Error)
 	resT2, err := model.ClaimAffiliateInvitee(promoter.Id, targetUnboundT2.Id, "linux.do #12", "198.51.100.10")
 	require.NoError(t, err)
-	assert.Equal(t, model.PromoterClaimResultBoundAndPending, resT2.ResultCode)
-	assert.Equal(t, 0, resT2.RemainingDailyQuota)
+	assert.Equal(t, model.PromoterClaimResultBoundAndRewarded, resT2.ResultCode)
+	assert.Equal(t, 1, resT2.RemainingDailyQuota)
+	var unboundT2After model.User
+	require.NoError(t, db.First(&unboundT2After, targetUnboundT2.Id).Error)
+	assert.Equal(t, 300000, unboundT2After.Quota)
 
-	// Claim #4 hits daily limit
+	// Claim #4: Content-risk-blocked user -> bound_and_pending (exhausts daily limit=4)
+	targetRiskHeld := model.User{
+		Username: "risk_held_t2", Password: "pw", DisplayName: "RiskHeld",
+		Email: "riskheld@qq.com", AffCode: "RH01", RegisterIP: "192.0.2.22",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1,
+	}
+	require.NoError(t, db.Create(&targetRiskHeld).Error)
+	require.NoError(t, db.Create(&model.UserRiskProfile{UserId: targetRiskHeld.Id, Blocked: true}).Error)
+	resHeld, err := model.ClaimAffiliateInvitee(promoter.Id, targetRiskHeld.Id, "linux.do #13", "198.51.100.10")
+	require.NoError(t, err)
+	assert.Equal(t, model.PromoterClaimResultBoundAndPending, resHeld.ResultCode)
+	assert.Equal(t, 0, resHeld.RemainingDailyQuota)
+
+	// Claim #5 hits daily limit
 	targetExtra := model.User{
 		Username: "extra_t2", Password: "pw", DisplayName: "ExtraT2",
 		Email: "extra_t2@qq.com", AffCode: "EX02", RegisterIP: "192.0.2.21",
@@ -1043,7 +1205,7 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetExtra.Id, "over", "198.51.100.10")
 	assert.ErrorIs(t, err, model.ErrPromoterClaimDailyLimit)
 
-	// Paginated claim history returns 3 masked rows
+	// Paginated claim history returns 4 masked rows
 	wHist := httptest.NewRecorder()
 	cHist, _ := gin.CreateTestContext(wHist)
 	cHist.Request = httptest.NewRequest(http.MethodGet, "/api/user/affiliate/claims?p=1&page_size=10", nil)
@@ -1059,15 +1221,15 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	}
 	require.NoError(t, json.Unmarshal(wHist.Body.Bytes(), &histResp))
 	require.True(t, histResp.Success)
-	assert.Equal(t, 3, histResp.Data.Total)
-	assert.Len(t, histResp.Data.Items, 3)
+	assert.Equal(t, 4, histResp.Data.Total)
+	assert.Len(t, histResp.Data.Items, 4)
 
-	// Promoter health metrics & revoke pending claims (revokes targetUnboundT2 pending, keeps targetT3 granted)
+	// Promoter health metrics & revoke pending claims (revokes targetRiskHeld pending, keeps granted rewards)
 	metrics, err := model.GetPromoterHealthMetrics(promoter.Id)
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), metrics.TotalClaims)
-	assert.Equal(t, int64(2), metrics.BoundUsers)
-	assert.Equal(t, int64(2), metrics.GrantedRewards)
+	assert.Equal(t, int64(4), metrics.TotalClaims)
+	assert.Equal(t, int64(3), metrics.BoundUsers)
+	assert.Equal(t, int64(3), metrics.GrantedRewards)
 	assert.Equal(t, int64(1), metrics.PendingUnlockGrants)
 	assert.Equal(t, int64(2), metrics.T3UserCount)
 
@@ -1094,18 +1256,39 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	assert.Equal(t, http.StatusTooManyRequests, wTrip.Code)
 
 	// --- 3. Admin Batch Campaign Rewards (preview + step-up verified grant) ---
-	preview, err := model.PreviewAdminCampaignRewards(model.BenefitTypePostReply, []int{targetT3.Id, targetT2.Id, targetDisabled.Id, 999999}, false)
+	targetCustomEmailT1 := model.User{
+		Username: "custom_email_t1", Password: "pw", DisplayName: "CustomT1",
+		Email: "t1@custom-domain.example", AffCode: "CT01", RegisterIP: "192.0.2.23",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1,
+	}
+	require.NoError(t, db.Create(&targetCustomEmailT1).Error)
+
+	preview, err := model.PreviewAdminCampaignRewards(
+		model.BenefitTypePostReply,
+		[]int{targetT3.Id, targetT2.Id, targetCustomEmailT1.Id, targetRiskHeld.Id, targetDisabled.Id, 999999},
+		false,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, int64(300000), preview.ConfiguredQuota)
-	require.Len(t, preview.Items, 4)
-	outcomeByID := make(map[int]string, 4)
+	require.Len(t, preview.Items, 6)
+	outcomeByID := make(map[int]string, 6)
 	for _, item := range preview.Items {
 		outcomeByID[item.UserID] = item.PredictedOutcome
 	}
-	assert.Equal(t, "skipped_claimed", outcomeByID[targetT3.Id]) // already claimed via promoter!
-	assert.Equal(t, model.BonusGrantStatusPendingUnlock, outcomeByID[targetT2.Id])
+	assert.Equal(t, "skipped_claimed", outcomeByID[targetT3.Id])                         // already claimed via promoter!
+	assert.Equal(t, model.BonusGrantStatusGranted, outcomeByID[targetT2.Id])             // pure mainstream email credits immediately
+	assert.Equal(t, model.BonusGrantStatusGranted, outcomeByID[targetCustomEmailT1.Id])  // pure custom-domain email credits immediately
+	assert.Equal(t, model.BonusGrantStatusPendingUnlock, outcomeByID[targetRiskHeld.Id]) // content-risk blocked stays held
 	assert.Equal(t, "ineligible", outcomeByID[targetDisabled.Id])
 	assert.Equal(t, "ineligible", outcomeByID[999999])
+
+	// Join-group batch grant without override_unlock also credits pure email T1/T2 immediately.
+	joinRes, err := model.GrantAdminCampaignRewards(1, model.BenefitTypeJoinGroup, []int{targetCustomEmailT1.Id}, false, "group welcome")
+	require.NoError(t, err)
+	assert.Equal(t, 1, joinRes.GrantedCount)
+	var customT1AfterJoin model.User
+	require.NoError(t, db.First(&customT1AfterJoin, targetCustomEmailT1.Id).Error)
+	assert.Equal(t, 300000, customT1AfterJoin.Quota)
 
 	// Without step-up proof -> 403
 	grantBody := fmt.Sprintf(`{"benefit_type":"post_reply","user_ids":[%d,%d],"override_unlock":true,"note":"admin batch"}`, targetT3.Id, targetT2.Id)
