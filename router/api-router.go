@@ -171,10 +171,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/cache_subsidy", controller.GetUserCacheSubsidies)
 				selfRoute.POST("/cache_subsidy/claim", middleware.UserCriticalRateLimit("cache_subsidy"), middleware.CaptchaGate(middleware.CaptchaScopeCacheSubsidy), controller.ClaimUserCacheSubsidy)
 
-				// Registration & activity bonuses and promoter referral claims
+				// Registration & activity bonuses
 				selfRoute.GET("/bonuses", controller.GetSelfBonuses)
-				selfRoute.POST("/affiliate/claims", middleware.UserCriticalRateLimit("affiliate-promoter-claim"), controller.ClaimAffiliateInvitee)
-				selfRoute.GET("/affiliate/claims", controller.GetSelfAffiliateClaims)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)

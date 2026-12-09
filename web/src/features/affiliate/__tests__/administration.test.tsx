@@ -251,68 +251,12 @@ it('cancelling verification keeps the payout confirmation without submitting mon
   expect(post).not.toHaveBeenCalled()
 })
 
-it('shows extended promoter health metrics and lifts claim suspension with step-up verification', async () => {
-  let current: AffiliateSummary = {
-    ...summary,
-    can_claim_invitee: 1,
-    claim_suspended_at: 1795000000,
-    claim_suspend_reason: 'auto_suspend: bad_rate=40% (4/10)',
-    promoter_health: {
-      total_claims: 10,
-      bound_users: 10,
-      pending_unlock_grants: 2,
-      granted_rewards: 8,
-      t3_user_count: 5,
-      paid_user_count: 3,
-      banned_user_count: 1,
-      content_watched_count: 2,
-      content_blocked_count: 2,
-      duplicate_identity_count: 1,
-      claim_suspended_at: 1795000000,
-      claim_suspend_reason: 'auto_suspend: bad_rate=40% (4/10)',
-    },
-  }
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+it('does not render retired promoter claim controls in AffiliateAdminDialog', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
-      data:
-        url === '/api/verify/methods'
-          ? {
-              scope: 'admin.user.affiliate',
-              methods: [{ method: '2fa', available: true }],
-              oauth_providers: [],
-              password_encryption_enabled: false,
-            }
-          : current,
+      data: summary,
     },
-  }))
-  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
-    if (url === '/api/verify') {
-      return {
-        data: {
-          success: true,
-          data: {
-            proof_token: 'clear-proof',
-            scope: 'admin.user.affiliate',
-            method: '2fa',
-            expires_at: 9999999999,
-          },
-        },
-      }
-    }
-    current = {
-      ...current,
-      claim_suspended_at: 0,
-      claim_suspend_reason: '',
-      promoter_health: current.promoter_health
-        ? {
-            ...current.promoter_health,
-            claim_suspended_at: 0,
-            claim_suspend_reason: '',
-          }
-        : undefined,
-    }
-    return { data: { success: true } }
   })
 
   renderAffiliate(
@@ -324,43 +268,8 @@ it('shows extended promoter health metrics and lifts claim suspension with step-
     />
   )
 
-  await userEvent.click(
-    await screen.findByRole('tab', { name: 'Promoter claims' })
-  )
+  await screen.findByRole('tab', { name: 'Referral settings' })
   expect(
-    await screen.findByText('Promoter declarations auto-suspended')
-  ).toBeVisible()
-  expect(screen.getByText('Content watched')).toBeVisible()
-  expect(screen.getByText('Content blocked')).toBeVisible()
-  expect(screen.getByText('Duplicate identity')).toBeVisible()
-
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Lift claim suspension' })
-  )
-  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
-  await userEvent.type(
-    screen.getByLabelText('Payment reference or reason'),
-    'Reviewed appeal'
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
-  await userEvent.type(
-    await screen.findByLabelText('Authenticator code or backup code'),
-    '123456'
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
-
-  await waitFor(() =>
-    expect(post).toHaveBeenCalledWith(
-      '/api/user/2/affiliate',
-      {
-        user_id: 2,
-        action: 'clear_promoter_suspension',
-        note: 'Reviewed appeal',
-      },
-      {
-        headers: { 'X-Security-Proof': 'clear-proof' },
-        singleUseAuthorization: true,
-      }
-    )
-  )
+    screen.queryByRole('tab', { name: 'Promoter claims' })
+  ).not.toBeInTheDocument()
 })

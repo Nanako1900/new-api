@@ -114,14 +114,6 @@ const BILLING_SECTIONS = [
             settings['bonus_risk_setting.inviter_bind_grace_days'],
           allowBindAfterPaid:
             settings['bonus_risk_setting.allow_bind_after_paid'],
-          selfBindTriggersPostReply:
-            settings['bonus_risk_setting.self_bind_triggers_post_reply'],
-          defaultPromoterDailyLimit:
-            settings['bonus_risk_setting.default_promoter_daily_limit'],
-          defaultPromoterMonthlyLimit:
-            settings['bonus_risk_setting.default_promoter_monthly_limit'],
-          blockSameSubnetPromoterClaim:
-            settings['bonus_risk_setting.block_same_subnet_promoter_claim'],
           checkinRequireT3: settings['bonus_risk_setting.checkin_require_t3'],
           zeroPaidGuardEnabled:
             settings['bonus_risk_setting.zero_paid_guard_enabled'],
@@ -156,12 +148,6 @@ const BILLING_SECTIONS = [
             settings['bonus_risk_setting.trust_score_subnet_cluster_penalty'],
           trustScoreSubnetClusterThreshold:
             settings['bonus_risk_setting.trust_score_subnet_cluster_threshold'],
-          promoterAutoSuspendMinClaims:
-            settings['bonus_risk_setting.promoter_auto_suspend_min_claims'],
-          promoterAutoSuspendBadRatePercent:
-            settings[
-              'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent'
-            ],
         }}
       />
     ),

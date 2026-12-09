@@ -27,8 +27,6 @@ import type {
   BindInviterResult,
   Invitee,
   InviteeTopUps,
-  PromoterClaimListItem,
-  PromoterClaimResult,
 } from './types'
 
 type Response<T> = { success: boolean; message: string; data: T }
@@ -93,27 +91,5 @@ export async function bindInviter(affCode: string): Promise<BindInviterResult> {
     '/api/user/affiliate/bind',
     { aff_code: affCode }
   )
-  return requireServerSuccess(response.data).data
-}
-
-export async function claimAffiliateInvitee(
-  targetUserId: number,
-  note: string
-): Promise<PromoterClaimResult> {
-  const response = await api.post<Response<PromoterClaimResult>>(
-    '/api/user/affiliate/claims',
-    { target_user_id: targetUserId, note }
-  )
-  return requireServerSuccess(response.data).data
-}
-
-export async function getSelfAffiliateClaims(
-  page: number
-): Promise<AffiliatePage<PromoterClaimListItem>> {
-  const response = await api.get<
-    Response<AffiliatePage<PromoterClaimListItem>>
-  >('/api/user/affiliate/claims', {
-    params: { p: page, page_size: AFFILIATE_PAGE_SIZE },
-  })
   return requireServerSuccess(response.data).data
 }

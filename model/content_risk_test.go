@@ -422,7 +422,7 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 				assert.Equal(t, 15, snap.TrustScore, "standard email 40 - duplicate identity 25 = 15")
 				assert.True(t, snap.DuplicateIdentityHit)
 
-				// Predecessor AffiliateAccount schema upgrade + 2x idempotent AutoMigrate + gentle promoter auto-suspension.
+				// Predecessor AffiliateAccount schema upgrade + 2x idempotent AutoMigrate.
 				type predecessorAffiliateAccount struct {
 					UserID            int `gorm:"primaryKey;autoIncrement:false"`
 					RateBPS           int
@@ -443,7 +443,7 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 				assert.True(t, DB.Migrator().HasColumn(&AffiliateAccount{}, "claim_suspended_at"))
 				assert.True(t, DB.Migrator().HasColumn(&AffiliateAccount{}, "claim_suspend_reason"))
 
-				// Record 10 promoter claims with 4 content-blocked/disabled targets (40% >= 30%) -> suspends promoter claim only.
+				// Inviter's personal TrustScore & content risk remain unaffected by invitee blocks.
 				for i := range 10 {
 					tid := 940 + i
 					status := common.UserStatusEnabled
@@ -451,30 +451,15 @@ func TestUserRiskProfilesDatabaseMatrix(t *testing.T) {
 						status = common.UserStatusDisabled
 					}
 					require.NoError(t, DB.Create(&User{Id: tid, Username: fmt.Sprintf("pt-%d", tid), InviterId: inviter.Id, Role: common.RoleCommonUser, Status: status, AffCode: fmt.Sprintf("pt-%d", tid), CreatedAt: now}).Error)
-					require.NoError(t, DB.Create(&AffiliateInviteeClaim{PromoterID: inviter.Id, TargetUserID: tid, AttributionStatus: ClaimAttributionBound, RewardStatus: ClaimRewardPendingUnlock, CreatedAt: now}).Error)
 					if i == 2 || i == 3 {
 						_, err := RecordRiskEvent(RiskEvent{UserId: tid, Unsafe: true, Points: 40, ZeroTolerance: true, Category: "sexual_minors", Now: now, Thresholds: thresholds})
 						require.NoError(t, err)
 					}
 				}
-				suspended, err := EvaluateAndMaybeSuspendPromoter(inviter.Id)
-				require.NoError(t, err)
-				assert.True(t, suspended)
-				health, err := GetPromoterHealthMetrics(inviter.Id)
-				require.NoError(t, err)
-				assert.EqualValues(t, 2, health.ContentBlockedCount)
-				assert.EqualValues(t, 2, health.BannedUserCount)
-				assert.Greater(t, health.ClaimSuspendedAt, int64(0))
-				// Option 1 (gentle): inviter's personal TrustScore & content risk remain completely untouched.
 				inviterSnap, err := EvaluateUserTrustSnapshotWithTx(DB, &inviter, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 95, inviterSnap.TrustScore)
 				assert.Equal(t, TrustTierT3, inviterSnap.EffectiveTrustTier)
-				// Clearing suspension restores claim privilege.
-				require.NoError(t, ClearPromoterClaimSuspension(inviter.Id, common.RoleRootUser, "reviewed and cleared"))
-				health, err = GetPromoterHealthMetrics(inviter.Id)
-				require.NoError(t, err)
-				assert.Zero(t, health.ClaimSuspendedAt)
 
 				// IncludeAllUsers lists accounts without user_risk_profiles rows (e.g. freshly registered users)
 				// alongside profiled accounts and preserves trust_tier filtering across all 3 dialects.

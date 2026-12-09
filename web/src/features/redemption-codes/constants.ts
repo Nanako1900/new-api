@@ -83,6 +83,29 @@ export function getRedemptionStatusOptions(t: TFunction) {
   ]
 }
 
+export const REDEMPTION_CAMPAIGN_FILTER_VALUES = [
+  'none',
+  'post_reply',
+  'join_group',
+] as const
+
+export function getRedemptionCampaignOptions(t: TFunction) {
+  return [
+    {
+      label: t('Regular'),
+      value: 'none',
+    },
+    {
+      label: t('Post Reply Bonus'),
+      value: 'post_reply',
+    },
+    {
+      label: t('Group Join Bonus'),
+      value: 'join_group',
+    },
+  ]
+}
+
 // ============================================================================
 // Validation Constants
 // ============================================================================
@@ -92,6 +115,10 @@ export const REDEMPTION_VALIDATION = {
   NAME_MAX_LENGTH: 20,
   COUNT_MIN: 1,
   COUNT_MAX: 100,
+  MAX_USES_MIN: 1,
+  MAX_USES_MAX: 10000,
+  CUSTOM_KEY_MIN_LENGTH: 6,
+  CUSTOM_KEY_MAX_LENGTH: 32,
 } as const
 
 // ============================================================================

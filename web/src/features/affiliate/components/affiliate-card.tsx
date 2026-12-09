@@ -32,7 +32,6 @@ import type { BindInviterResult } from '../types'
 import { AffiliateHistory } from './affiliate-history'
 import { AffiliateInvitees } from './affiliate-invitees'
 import { AffiliateOverview } from './affiliate-overview'
-import { AffiliatePromoterClaims } from './affiliate-promoter-claims'
 import { BindInviterSection } from './bind-inviter-section'
 
 interface AffiliateCardProps {
@@ -76,9 +75,6 @@ export function AffiliateCard(props: AffiliateCardProps) {
               onBound={props.onInviterBound}
             />
             <AffiliateOverview summary={query.data} />
-            {query.data.can_claim_invitee === 1 && (
-              <AffiliatePromoterClaims summary={query.data} />
-            )}
           </>
         )}
         <section className='space-y-3'>

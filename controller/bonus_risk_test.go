@@ -161,13 +161,11 @@ func setupBonusRiskTestDB(t *testing.T) *gorm.DB {
 		common.SessionSecret = "test-bonus-risk-session-secret"
 	}
 	operation_setting.ResetBonusRiskSettingForTest()
-	ResetPromoterClaimCooldownForTest()
 	middleware.ResetZeroPaidGuardForTest()
 
 	t.Cleanup(func() {
 		operation_setting.ResetBonusRiskSettingForTest()
 		*operation_setting.GetCheckinSetting() = oldCheckin
-		ResetPromoterClaimCooldownForTest()
 		middleware.ResetZeroPaidGuardForTest()
 		model.DB, model.LOG_DB = oldDB, oldLogDB
 		common.SetDatabaseTypes(oldMain, oldLog)
@@ -748,7 +746,7 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 
 				// Clean target tables on shared external DBs before each subtest.
 				for _, tbl := range []string{
-					"affiliate_invitee_claims", "affiliate_graph_locks", "affiliate_changes", "benefit_claims", "user_bonus_grants",
+					"user_risk_profiles", "affiliate_invitee_claims", "affiliate_graph_locks", "affiliate_changes", "benefit_claims", "user_bonus_grants",
 					"user_oauth_bindings", "redemptions", "top_ups", "payment_settlements", "affiliate_orders",
 					"affiliate_accounts", "affiliate_entries", "logs", "users",
 				} {
@@ -805,6 +803,7 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 					&model.UserOAuthBinding{},
 					&model.BenefitClaim{},
 					&model.UserBonusGrant{},
+					&model.UserRiskProfile{},
 				}
 				require.NoError(t, db.AutoMigrate(models...))
 				require.NoError(t, db.AutoMigrate(models...))
@@ -826,6 +825,8 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.Where("name = ?", "legacy-code").First(&legacyRedeem).Error)
 					assert.Equal(t, "", legacyRedeem.CampaignKey)
 					assert.Equal(t, 0, legacyRedeem.MinTrustTier)
+					assert.Equal(t, 1, legacyRedeem.MaxUses)
+					assert.Equal(t, 0, legacyRedeem.UsedCount)
 				}
 
 				oldDB, oldLogDB := model.DB, model.LOG_DB
@@ -910,8 +911,8 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.First(&uBAfter, uB.Id).Error)
 				assert.Equal(t, 100000, uBAfter.Quota)
 
-				// PR 2 + PR 3 cross-DB coverage: promoter settings, AffiliateGraphLock + ClaimAffiliateInvitee,
-				// BindInviterByAffCode, PromoterHealthMetrics, admin batch grant, and campaign-scoped Redeem.
+				// Cross-DB coverage: BindInviterByAffCode (decoupled from post_reply),
+				// campaign-scoped single-use & multi-use custom Redeem, and risk-block parity.
 				promoter := model.User{
 					Username: "mat_promo", Password: "pw", DisplayName: "Matrix Promoter",
 					Email: "mat.promo@qq.com", AffCode: "MP01", RegisterIP: "198.51.100.10",
@@ -927,29 +928,24 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 					Email: "mat.bind@qq.com", AffCode: "MB02", RegisterIP: "192.0.2.26",
 					Status: common.UserStatusEnabled, AuthVersion: 1,
 				}
+				riskBlocked := model.User{
+					Username: "mat_blk", Password: "pw", DisplayName: "Blocked",
+					Email: "mat.blk@qq.com", AffCode: "MBLK", RegisterIP: "203.0.113.27",
+					Status: common.UserStatusEnabled, AuthVersion: 1,
+				}
 				require.NoError(t, db.Create(&promoter).Error)
 				require.NoError(t, db.Create(&invitee).Error)
 				require.NoError(t, db.Create(&selfBinder).Error)
-
-				require.NoError(t, model.SetPromoterClaimSettings(promoter.Id, 1, 10, 50, common.RoleRootUser))
-
-				claimRes, err := model.ClaimAffiliateInvitee(promoter.Id, invitee.Id, "linux.do #1", "198.51.100.10")
-				require.NoError(t, err)
-				assert.Equal(t, model.PromoterClaimResultBoundAndRewarded, claimRes.ResultCode)
-				assert.Equal(t, model.ClaimRewardGranted, claimRes.RewardStatus)
+				require.NoError(t, db.Create(&riskBlocked).Error)
+				require.NoError(t, db.AutoMigrate(&model.UserRiskProfile{}))
+				require.NoError(t, db.Create(&model.UserRiskProfile{UserId: riskBlocked.Id, Blocked: true}).Error)
 
 				bindRes, err := model.BindInviterByAffCode(selfBinder.Id, "MP01")
 				require.NoError(t, err)
 				assert.Equal(t, promoter.Id, bindRes.InviterID)
+				assert.Zero(t, bindRes.InviteeBonusQuota)
 
-				health, err := model.GetPromoterHealthMetrics(promoter.Id)
-				require.NoError(t, err)
-				assert.Equal(t, int64(1), health.TotalClaims)
-				assert.Equal(t, int64(1), health.BoundUsers)
-				assert.Equal(t, int64(1), health.GrantedRewards)
-				assert.Equal(t, int64(1), health.T3UserCount)
-
-				// Campaign-scoped redemption code: fails without burning for T2 selfBinder, succeeds once for T3 invitee,
+				// Campaign-scoped single-use redemption code: fails without burning for T2 selfBinder, succeeds once for T3 invitee,
 				// then fails second code without burning.
 				code1 := &model.Redemption{
 					UserId: promoter.Id, Name: "group1", Key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -980,11 +976,43 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.First(&code2Check, code2.Id).Error)
 				assert.Equal(t, common.RedemptionCodeStatusEnabled, code2Check.Status)
 
-				// Pure email T2 user receives post_reply immediately via promoter claim across all dialects.
-				emailClaimRes, err := model.ClaimAffiliateInvitee(promoter.Id, selfBinder.Id, "linux.do #2", "198.51.100.10")
+				// Multi-use custom-key post_reply campaign code across all 3 dialects:
+				// verifies PostgreSQL char(32) trimming, ContentRiskBlocked rejection,
+				// per-identity dedup, exhaustion at max_uses, and zero inviter_id mutation.
+				sharedCode := &model.Redemption{
+					UserId: promoter.Id, Name: "linuxdo-thread", Key: "THREAD-REPLY-2026",
+					Status: common.RedemptionCodeStatusEnabled, Quota: 300000,
+					CreatedTime: common.GetTimestamp(), CampaignKey: model.BenefitTypePostReply, MaxUses: 2,
+				}
+				require.NoError(t, sharedCode.Insert())
+				var fetchedShared model.Redemption
+				require.NoError(t, db.First(&fetchedShared, sharedCode.Id).Error)
+				assert.Equal(t, "THREAD-REPLY-2026", fetchedShared.Key)
+
+				_, err = model.Redeem(sharedCode.Key, riskBlocked.Id)
+				assert.ErrorIs(t, err, model.ErrRedemptionAccountRestricted)
+
+				qInv, err := model.Redeem(sharedCode.Key, invitee.Id)
 				require.NoError(t, err)
-				assert.Equal(t, model.PromoterClaimResultExistingRewarded, emailClaimRes.ResultCode)
-				assert.Equal(t, model.ClaimRewardGranted, emailClaimRes.RewardStatus)
+				assert.Equal(t, 300000, qInv)
+				var inviteeAfter model.User
+				require.NoError(t, db.First(&inviteeAfter, invitee.Id).Error)
+				assert.Equal(t, 0, inviteeAfter.InviterId, "redemption code must never alter inviter_id")
+
+				_, err = model.Redeem(sharedCode.Key, invitee.Id)
+				assert.ErrorIs(t, err, model.ErrRedemptionCampaignClaimed)
+
+				qSelf, err := model.Redeem(sharedCode.Key, selfBinder.Id)
+				require.NoError(t, err)
+				assert.Equal(t, 300000, qSelf)
+
+				var exhaustedShared model.Redemption
+				require.NoError(t, db.First(&exhaustedShared, sharedCode.Id).Error)
+				assert.Equal(t, 2, exhaustedShared.UsedCount)
+				assert.Equal(t, common.RedemptionCodeStatusUsed, exhaustedShared.Status)
+
+				_, err = model.Redeem(sharedCode.Key, promoter.Id)
+				assert.ErrorIs(t, err, model.ErrRedeemFailed)
 
 				// Custom OAuth user without email gets T2 (40), instant first-IP signup_bonus, and custom_oauth dedup.
 				customUser := model.User{
@@ -1123,7 +1151,7 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	require.NoError(t, json.Unmarshal(wBind.Body.Bytes(), &bindResp))
 	require.True(t, bindResp.Success)
 	assert.Equal(t, otherInviter.Id, bindResp.Data.InviterID)
-	assert.Empty(t, bindResp.Data.RewardState)
+	assert.Zero(t, bindResp.Data.InviteeBonusQuota)
 
 	// Second self-bind rejected
 	_, err = model.BindInviterByAffCode(targetT2.Id, "PR01")
@@ -1134,7 +1162,7 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	_, err = model.BindInviterByAffCode(otherInviter.Id, "TT02")
 	assert.ErrorIs(t, err, model.ErrAffiliateCycle)
 
-	// Self-bind triggers post_reply when toggle enabled
+	// Self-bind NEVER triggers post_reply even if legacy toggle is set in config.
 	cfg.SelfBindTriggersPostReply = true
 	selfTriggerUser := model.User{
 		Username: "self_trigger", Password: "pw", DisplayName: "SelfTrigger",
@@ -1145,77 +1173,18 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	require.NoError(t, db.Create(&selfTriggerUser).Error)
 	stRes, err := model.BindInviterByAffCode(selfTriggerUser.Id, "PR01")
 	require.NoError(t, err)
-	assert.Equal(t, model.ClaimRewardGranted, stRes.RewardState)
+	assert.Equal(t, promoter.Id, stRes.InviterID)
+	assert.Zero(t, stRes.InviteeBonusQuota)
+	var selfBindGrantCount int64
+	require.NoError(t, db.Model(&model.UserBonusGrant{}).Where("user_id = ? AND benefit_type = ?", selfTriggerUser.Id, model.BenefitTypePostReply).Count(&selfBindGrantCount).Error)
+	assert.Zero(t, selfBindGrantCount)
 	cfg.SelfBindTriggersPostReply = false
 
-	// --- 2. Promoter Declare User ID ---
-	// Unauthorized promoter receives 403
-	wUnauth := httptest.NewRecorder()
-	cUnauth, _ := gin.CreateTestContext(wUnauth)
-	cUnauth.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/claims", strings.NewReader(fmt.Sprintf(`{"target_user_id":%d}`, targetT3.Id)))
-	cUnauth.Set("id", promoter.Id)
-	ClaimAffiliateInvitee(cUnauth)
-	assert.Equal(t, http.StatusForbidden, wUnauth.Code)
+	// Retired promoter_claim_settings action is rejected by validation.
+	assert.ErrorIs(t, (model.AffiliateAction{UserID: promoter.Id, Action: "promoter_claim_settings"}).Validate(), model.ErrAffiliateSettings)
+	assert.ErrorIs(t, (model.AffiliateAction{UserID: promoter.Id, Action: "clear_promoter_suspension", Note: "ok"}).Validate(), model.ErrAffiliateSettings)
 
-	// Grant promoter permission (daily=4, monthly=10)
-	require.NoError(t, model.SetPromoterClaimSettings(promoter.Id, 1, 4, 10, common.RoleRootUser))
-
-	// Same-subnet self-dealing blocked
-	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetSameSubnet.Id, "self", "203.0.113.10")
-	assert.ErrorIs(t, err, model.ErrPromoterClaimSelfDealing)
-
-	// Conflict with another inviter blocked
-	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetOtherBound.Id, "poach", "198.51.100.10")
-	assert.ErrorIs(t, err, model.ErrPromoterClaimConflictInviter)
-
-	// Grace expired blocked
-	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetOld.Id, "old", "198.51.100.10")
-	assert.ErrorIs(t, err, model.ErrPromoterClaimGraceExpired)
-
-	// Claim #1: Unbound T3 -> bound_and_rewarded + masked display name
-	wC1 := httptest.NewRecorder()
-	cC1, _ := gin.CreateTestContext(wC1)
-	cC1.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/claims", strings.NewReader(fmt.Sprintf(`{"target_user_id":%d,"note":"linux.do #10"}`, targetT3.Id)))
-	cC1.Set("id", promoter.Id)
-	ClaimAffiliateInvitee(cC1)
-	require.Equal(t, http.StatusOK, wC1.Code)
-	var c1Resp struct {
-		Success bool                      `json:"success"`
-		Data    model.PromoterClaimResult `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(wC1.Body.Bytes(), &c1Resp))
-	require.True(t, c1Resp.Success)
-	assert.Equal(t, model.PromoterClaimResultBoundAndRewarded, c1Resp.Data.ResultCode)
-	assert.Equal(t, "张三***", c1Resp.Data.TargetDisplayNameMasked)
-	assert.Equal(t, 3, c1Resp.Data.RemainingDailyQuota)
-
-	// Claim #2: Already-mine T3 -> already_your_invitee_rewarded; re-claim is idempotent & does NOT burn quota
-	resMine, err := model.ClaimAffiliateInvitee(promoter.Id, targetAlreadyMine.Id, "linux.do #11", "198.51.100.10")
-	require.NoError(t, err)
-	assert.Equal(t, model.PromoterClaimResultExistingRewarded, resMine.ResultCode)
-	assert.Equal(t, 2, resMine.RemainingDailyQuota)
-
-	resMineDup, err := model.ClaimAffiliateInvitee(promoter.Id, targetAlreadyMine.Id, "dup", "198.51.100.10")
-	require.NoError(t, err)
-	assert.Equal(t, model.PromoterClaimResultAlreadyCompleted, resMineDup.ResultCode)
-	assert.Equal(t, 2, resMineDup.RemainingDailyQuota)
-
-	// Claim #3: Fresh unbound pure-email T2 -> bound_and_rewarded immediately without LinuxDO binding
-	targetUnboundT2 := model.User{
-		Username: "unbound_t2", Password: "pw", DisplayName: "UnboundT2",
-		Email: "unbound_t2@qq.com", AffCode: "UT02", RegisterIP: "192.0.2.20",
-		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1,
-	}
-	require.NoError(t, db.Create(&targetUnboundT2).Error)
-	resT2, err := model.ClaimAffiliateInvitee(promoter.Id, targetUnboundT2.Id, "linux.do #12", "198.51.100.10")
-	require.NoError(t, err)
-	assert.Equal(t, model.PromoterClaimResultBoundAndRewarded, resT2.ResultCode)
-	assert.Equal(t, 1, resT2.RemainingDailyQuota)
-	var unboundT2After model.User
-	require.NoError(t, db.First(&unboundT2After, targetUnboundT2.Id).Error)
-	assert.Equal(t, 300000, unboundT2After.Quota)
-
-	// Claim #4: Content-risk-blocked user -> bound_and_pending (exhausts daily limit=4)
+	// --- 2. Decoupled Post-Reply Activity Redemption Code (multi-use + risk-block guard) ---
 	targetRiskHeld := model.User{
 		Username: "risk_held_t2", Password: "pw", DisplayName: "RiskHeld",
 		Email: "riskheld@qq.com", AffCode: "RH01", RegisterIP: "192.0.2.22",
@@ -1223,70 +1192,34 @@ func TestBonusRiskPR2SelfBindPromoterClaimAdminBatchAndCampaignRedemption(t *tes
 	}
 	require.NoError(t, db.Create(&targetRiskHeld).Error)
 	require.NoError(t, db.Create(&model.UserRiskProfile{UserId: targetRiskHeld.Id, Blocked: true}).Error)
-	resHeld, err := model.ClaimAffiliateInvitee(promoter.Id, targetRiskHeld.Id, "linux.do #13", "198.51.100.10")
-	require.NoError(t, err)
-	assert.Equal(t, model.PromoterClaimResultBoundAndPending, resHeld.ResultCode)
-	assert.Equal(t, 0, resHeld.RemainingDailyQuota)
 
-	// Claim #5 hits daily limit
-	targetExtra := model.User{
-		Username: "extra_t2", Password: "pw", DisplayName: "ExtraT2",
-		Email: "extra_t2@qq.com", AffCode: "EX02", RegisterIP: "192.0.2.21",
-		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1,
+	postReplyCode := &model.Redemption{
+		UserId:      1,
+		Name:        "reply-event-1",
+		Key:         "LINUXDO-REPLY-01",
+		Status:      common.RedemptionCodeStatusEnabled,
+		Quota:       300000,
+		CreatedTime: now,
+		CampaignKey: model.BenefitTypePostReply,
+		MaxUses:     5,
 	}
-	require.NoError(t, db.Create(&targetExtra).Error)
-	_, err = model.ClaimAffiliateInvitee(promoter.Id, targetExtra.Id, "over", "198.51.100.10")
-	assert.ErrorIs(t, err, model.ErrPromoterClaimDailyLimit)
+	require.NoError(t, postReplyCode.Insert())
 
-	// Paginated claim history returns 4 masked rows
-	wHist := httptest.NewRecorder()
-	cHist, _ := gin.CreateTestContext(wHist)
-	cHist.Request = httptest.NewRequest(http.MethodGet, "/api/user/affiliate/claims?p=1&page_size=10", nil)
-	cHist.Set("id", promoter.Id)
-	GetSelfAffiliateClaims(cHist)
-	require.Equal(t, http.StatusOK, wHist.Code)
-	var histResp struct {
-		Success bool `json:"success"`
-		Data    struct {
-			Total int                           `json:"total"`
-			Items []model.PromoterClaimListItem `json:"items"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(wHist.Body.Bytes(), &histResp))
-	require.True(t, histResp.Success)
-	assert.Equal(t, 4, histResp.Data.Total)
-	assert.Len(t, histResp.Data.Items, 4)
+	// Risk-blocked account cannot redeem activity code and does not burn uses.
+	_, err = model.Redeem(postReplyCode.Key, targetRiskHeld.Id)
+	assert.ErrorIs(t, err, model.ErrRedemptionAccountRestricted)
 
-	// Promoter health metrics & revoke pending claims (revokes targetRiskHeld pending, keeps granted rewards)
-	metrics, err := model.GetPromoterHealthMetrics(promoter.Id)
+	// Unbound T3 redeems post_reply code: gets ¥3, inviter_id stays 0, and subsequent admin preview marks skipped_claimed.
+	gotQuota, err := model.Redeem(postReplyCode.Key, targetT3.Id)
 	require.NoError(t, err)
-	assert.Equal(t, int64(4), metrics.TotalClaims)
-	assert.Equal(t, int64(3), metrics.BoundUsers)
-	assert.Equal(t, int64(3), metrics.GrantedRewards)
-	assert.Equal(t, int64(1), metrics.PendingUnlockGrants)
-	assert.Equal(t, int64(2), metrics.T3UserCount)
-
-	revoked, err := model.RevokePromoterPendingClaims(promoter.Id, 30, common.RoleRootUser)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), revoked)
-
-	// Failure circuit breaker: 30 failed attempts trip 429 cooldown
-	require.NoError(t, model.SetPromoterClaimSettings(promoter.Id, 1, 100, 500, common.RoleRootUser))
-	ResetPromoterClaimCooldownForTest()
-	for range promoterClaimFailureMax {
-		wFail := httptest.NewRecorder()
-		cFail, _ := gin.CreateTestContext(wFail)
-		cFail.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/claims", strings.NewReader(`{"target_user_id":999999}`))
-		cFail.Set("id", promoter.Id)
-		ClaimAffiliateInvitee(cFail)
-		assert.Equal(t, http.StatusOK, wFail.Code)
-	}
-	wTrip := httptest.NewRecorder()
-	cTrip, _ := gin.CreateTestContext(wTrip)
-	cTrip.Request = httptest.NewRequest(http.MethodPost, "/api/user/affiliate/claims", strings.NewReader(fmt.Sprintf(`{"target_user_id":%d}`, targetExtra.Id)))
-	cTrip.Set("id", promoter.Id)
-	ClaimAffiliateInvitee(cTrip)
-	assert.Equal(t, http.StatusTooManyRequests, wTrip.Code)
+	assert.Equal(t, 300000, gotQuota)
+	var targetT3After model.User
+	require.NoError(t, db.First(&targetT3After, targetT3.Id).Error)
+	assert.Equal(t, 0, targetT3After.InviterId)
+	assert.Equal(t, 300000, targetT3After.Quota)
+	_ = targetSameSubnet
+	_ = targetOtherBound
+	_ = targetAlreadyMine
 
 	// --- 3. Admin Batch Campaign Rewards (preview + step-up verified grant) ---
 	targetCustomEmailT1 := model.User{

@@ -3,12 +3,15 @@ package model
 import (
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 
 	"gorm.io/gorm"
 )
+
+const MaxRedemptionUses = 10000
 
 type Redemption struct {
 	Id           int            `json:"id"`
@@ -25,6 +28,49 @@ type Redemption struct {
 	ExpiredTime  int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
 	CampaignKey  string         `json:"campaign_key,omitempty" gorm:"type:varchar(32);index"`
 	MinTrustTier int            `json:"min_trust_tier,omitempty" gorm:"type:int;not null;default:0"`
+	MaxUses      int            `json:"max_uses" gorm:"type:int;not null;default:1"`
+	UsedCount    int            `json:"used_count" gorm:"type:int;not null;default:0"`
+}
+
+// AfterFind trims right-padded spaces returned by PostgreSQL char(32) for
+// custom campaign redemption codes shorter than 32 characters.
+func (redemption *Redemption) AfterFind(_ *gorm.DB) error {
+	redemption.Key = strings.TrimSpace(redemption.Key)
+	return nil
+}
+
+// IsValidCustomRedemptionKey validates an admin-specified campaign redemption
+// code (6..32 ASCII letters, digits, '-' or '_').
+func IsValidCustomRedemptionKey(key string) bool {
+	if len(key) < 6 || len(key) > 32 {
+		return false
+	}
+	for i := range len(key) {
+		ch := key[i]
+		isLetter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if !isLetter && !isDigit && ch != '-' && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func redemptionKeyColumn() string {
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return `"key"`
+	}
+	return "`key`"
+}
+
+func RedemptionKeyExists(key string) (bool, error) {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return false, nil
+	}
+	var count int64
+	err := DB.Unscoped().Model(&Redemption{}).Where(redemptionKeyColumn()+" = ?", trimmed).Count(&count).Error
+	return count > 0, err
 }
 
 func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
@@ -61,7 +107,7 @@ func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total 
 	return redemptions, total, nil
 }
 
-func SearchRedemptions(keyword string, status string, startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
+func SearchRedemptions(keyword string, status string, campaignKey string, startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
 	tx := DB.Begin()
 	if tx.Error != nil {
 		return nil, 0, tx.Error
@@ -75,10 +121,19 @@ func SearchRedemptions(keyword string, status string, startIdx int, num int) (re
 	query := tx.Model(&Redemption{})
 
 	if keyword != "" {
+		keyCol := redemptionKeyColumn()
 		if id, err := strconv.Atoi(keyword); err == nil {
-			query = query.Where("id = ? OR name LIKE ?", id, keyword+"%")
+			query = query.Where("id = ? OR name LIKE ? OR "+keyCol+" = ?", id, keyword+"%", keyword)
 		} else {
-			query = query.Where("name LIKE ?", keyword+"%")
+			query = query.Where("name LIKE ? OR "+keyCol+" = ?", keyword+"%", keyword)
+		}
+	}
+
+	if campaignKey != "" {
+		if campaignKey == "none" || campaignKey == "regular" {
+			query = query.Where("campaign_key = '' OR campaign_key IS NULL")
+		} else {
+			query = query.Where("campaign_key = ?", campaignKey)
 		}
 	}
 
@@ -136,6 +191,7 @@ func GetRedemptionById(id int) (*Redemption, error) {
 }
 
 func Redeem(key string, userId int) (quota int, err error) {
+	key = strings.TrimSpace(key)
 	if key == "" {
 		return 0, errors.New("redemption code not provided")
 	}
@@ -144,10 +200,7 @@ func Redeem(key string, userId int) (quota int, err error) {
 	}
 	redemption := &Redemption{}
 
-	keyCol := "`key`"
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		keyCol = `"key"`
-	}
+	keyCol := redemptionKeyColumn()
 	common.RandomSleep()
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error
@@ -160,20 +213,28 @@ func Redeem(key string, userId int) (quota int, err error) {
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
 			return errors.New("redemption code expired")
 		}
+		effectiveMaxUses := max(redemption.MaxUses, 1)
+		if redemption.UsedCount >= effectiveMaxUses {
+			return errors.New("redemption code already used")
+		}
 		now := common.GetTimestamp()
 		if redemption.CampaignKey != "" || redemption.MinTrustTier > 0 {
 			var user User
 			if err := lockForUpdate(tx).First(&user, userId).Error; err != nil {
 				return err
 			}
-			if redemption.MinTrustTier > 0 {
-				tier, _, err := EvaluateUserTrustTierWithTx(tx, &user, nil)
-				if err != nil {
-					return err
-				}
-				if tier < redemption.MinTrustTier {
-					return ErrRedemptionTrustTierRequired
-				}
+			if user.Status != common.UserStatusEnabled {
+				return ErrRedemptionAccountRestricted
+			}
+			snap, err := EvaluateUserTrustSnapshotWithTx(tx, &user, nil)
+			if err != nil {
+				return err
+			}
+			if snap.ContentRiskBlocked {
+				return ErrRedemptionAccountRestricted
+			}
+			if redemption.MinTrustTier > 0 && snap.EffectiveTrustTier < redemption.MinTrustTier {
+				return ErrRedemptionTrustTierRequired
 			}
 			if redemption.CampaignKey != "" {
 				var existingGrant UserBonusGrant
@@ -227,26 +288,42 @@ func Redeem(key string, userId int) (quota int, err error) {
 				}
 			}
 		}
-		// Compare-and-swap on status: only the transaction that flips
-		// enabled -> used may credit quota, so a concurrent redeem of the
-		// same code loses here even without a row lock (e.g. on SQLite).
+		// Atomic capacity claim: increment used_count only while enabled and
+		// strictly below effectiveMaxUses. Keeping the status exhaustion flip
+		// in a separate statement for multi-use codes avoids MySQL's
+		// left-to-right SET evaluation differing from SQLite/PostgreSQL.
+		incFields := map[string]any{
+			"redeemed_time": now,
+			"used_count":    gorm.Expr("used_count + 1"),
+		}
+		if effectiveMaxUses == 1 {
+			incFields["used_user_id"] = userId
+			incFields["status"] = common.RedemptionCodeStatusUsed
+		}
 		result := tx.Model(&Redemption{}).
-			Where("id = ? AND status = ?", redemption.Id, common.RedemptionCodeStatusEnabled).
-			Updates(map[string]any{
-				"redeemed_time": now,
-				"status":        common.RedemptionCodeStatusUsed,
-				"used_user_id":  userId,
-			})
+			Where("id = ? AND status = ? AND used_count < ?",
+				redemption.Id, common.RedemptionCodeStatusEnabled, effectiveMaxUses).
+			Updates(incFields)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return errors.New("redemption code already used")
 		}
+		if effectiveMaxUses > 1 {
+			if err := tx.Model(&Redemption{}).
+				Where("id = ? AND status = ? AND used_count >= ?",
+					redemption.Id, common.RedemptionCodeStatusEnabled, effectiveMaxUses).
+				Update("status", common.RedemptionCodeStatusUsed).Error; err != nil {
+				return err
+			}
+		}
 		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
 	})
 	if err != nil {
-		if errors.Is(err, ErrRedemptionCampaignClaimed) || errors.Is(err, ErrRedemptionTrustTierRequired) {
+		if errors.Is(err, ErrRedemptionCampaignClaimed) ||
+			errors.Is(err, ErrRedemptionTrustTierRequired) ||
+			errors.Is(err, ErrRedemptionAccountRestricted) {
 			return 0, err
 		}
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
@@ -263,6 +340,15 @@ func (redemption *Redemption) Insert() error {
 	}
 	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
 		return err
+	}
+	if redemption.MaxUses <= 0 {
+		redemption.MaxUses = 1
+	}
+	if redemption.MaxUses > MaxRedemptionUses {
+		return errors.New("redemption max_uses out of range")
+	}
+	if redemption.MaxUses > 1 && strings.TrimSpace(redemption.CampaignKey) == "" {
+		return errors.New("multi-use redemption code requires campaign_key")
 	}
 	var err error
 	err = DB.Create(redemption).Error
@@ -282,8 +368,17 @@ func (redemption *Redemption) Update() error {
 	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
 		return err
 	}
+	if redemption.MaxUses <= 0 {
+		redemption.MaxUses = 1
+	}
+	if redemption.MaxUses > MaxRedemptionUses {
+		return errors.New("redemption max_uses out of range")
+	}
+	if redemption.MaxUses > 1 && strings.TrimSpace(redemption.CampaignKey) == "" {
+		return errors.New("multi-use redemption code requires campaign_key")
+	}
 	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time", "campaign_key", "min_trust_tier").Updates(redemption).Error
+	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time", "campaign_key", "min_trust_tier", "max_uses").Updates(redemption).Error
 	return err
 }
 

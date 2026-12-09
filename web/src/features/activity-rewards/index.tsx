@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
-import { Gift, RefreshCw, Search } from 'lucide-react'
+import { Gift, RefreshCw, Search, Ticket } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -168,16 +169,27 @@ export function ActivityRewards() {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-5'>
             <Card>
-              <CardHeader>
-                <div className='flex items-center gap-2'>
-                  <Gift className='text-primary size-4' aria-hidden='true' />
-                  <CardTitle>{t('Issue Activity Rewards')}</CardTitle>
+              <CardHeader className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+                <div className='space-y-1'>
+                  <div className='flex items-center gap-2'>
+                    <Gift className='text-primary size-4' aria-hidden='true' />
+                    <CardTitle>{t('Issue Activity Rewards')}</CardTitle>
+                  </div>
+                  <CardDescription>
+                    {t(
+                      'Enter one or more User IDs to issue Group Join or Post Reply bonuses without changing inviter attribution. Lifetime deduplication is enforced automatically.'
+                    )}
+                  </CardDescription>
                 </div>
-                <CardDescription>
-                  {t(
-                    'Enter one or more User IDs to issue Group Join or Post Reply bonuses without changing inviter attribution. Lifetime deduplication is enforced automatically.'
-                  )}
-                </CardDescription>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  nativeButton={false}
+                  render={<Link to='/redemption-codes' />}
+                >
+                  <Ticket className='size-4' aria-hidden='true' />
+                  {t('Manage Activity Codes')}
+                </Button>
               </CardHeader>
               <CardContent>
                 <CampaignRewardGrantPanel
@@ -200,7 +212,7 @@ export function ActivityRewards() {
                   <CardTitle>{t('Grant History')}</CardTitle>
                   <CardDescription>
                     {t(
-                      'Recent Group Join and Post Reply reward records across admin grants, promoter declarations, and activity codes.'
+                      'Recent Group Join and Post Reply reward records across admin grants and activity codes.'
                     )}
                   </CardDescription>
                 </div>

@@ -237,16 +237,6 @@ func ScoreRisk(cfg operation_setting.ContentSafetySetting, userId int, shadow bo
 		outcome.Counted[i] = true
 		outcome.Delta += points
 		outcome.Score = int(math.Round(result.After))
-		if result.NewlyBlocked && !shadow {
-			var inviterID int
-			if err := model.DB.Model(&model.User{}).Where("id = ?", userId).Select("inviter_id").Scan(&inviterID).Error; err == nil && inviterID > 0 {
-				if suspended, sErr := model.EvaluateAndMaybeSuspendPromoter(inviterID); sErr != nil {
-					common.SysError(common.LogText("promoter health evaluation for inviter %d failed: %s", inviterID, sErr.Error()))
-				} else if suspended {
-					common.SysLog(common.LogText("promoter %d invitee declaration privilege auto-suspended due to high bad invitee ratio", inviterID))
-				}
-			}
-		}
 		if cfg.RiskNotifyEnabled {
 			notifyRiskEvent(event, result)
 		}

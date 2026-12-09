@@ -169,10 +169,6 @@ const defaultBillingSettings: BillingSettings = {
   'bonus_risk_setting.disposable_email_domains': [],
   'bonus_risk_setting.inviter_bind_grace_days': 7,
   'bonus_risk_setting.allow_bind_after_paid': false,
-  'bonus_risk_setting.self_bind_triggers_post_reply': false,
-  'bonus_risk_setting.default_promoter_daily_limit': 20,
-  'bonus_risk_setting.default_promoter_monthly_limit': 200,
-  'bonus_risk_setting.block_same_subnet_promoter_claim': true,
   'bonus_risk_setting.checkin_require_t3': true,
   'bonus_risk_setting.zero_paid_guard_enabled': true,
   'bonus_risk_setting.zero_paid_guard_apply_to_t3': false,
@@ -190,8 +186,6 @@ const defaultBillingSettings: BillingSettings = {
   'bonus_risk_setting.trust_score_duplicate_identity_penalty': 25,
   'bonus_risk_setting.trust_score_subnet_cluster_penalty': 20,
   'bonus_risk_setting.trust_score_subnet_cluster_threshold': 2,
-  'bonus_risk_setting.promoter_auto_suspend_min_claims': 10,
-  'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent': 30,
 }
 
 export function BillingSettings() {

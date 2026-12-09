@@ -70,10 +70,6 @@ function createBonusRiskSchema(t: TFunction) {
       disposableEmailDomainsText: z.string(),
       inviterBindGraceDays: z.coerce.number().int().min(1).max(90),
       allowBindAfterPaid: z.boolean(),
-      selfBindTriggersPostReply: z.boolean(),
-      defaultPromoterDailyLimit: z.coerce.number().int().min(0).max(1000),
-      defaultPromoterMonthlyLimit: z.coerce.number().int().min(0).max(10000),
-      blockSameSubnetPromoterClaim: z.boolean(),
       checkinRequireT3: z.boolean(),
       zeroPaidGuardEnabled: z.boolean(),
       zeroPaidGuardApplyToT3: z.boolean(),
@@ -95,12 +91,6 @@ function createBonusRiskSchema(t: TFunction) {
         .max(100),
       trustScoreSubnetClusterPenalty: z.coerce.number().int().min(0).max(100),
       trustScoreSubnetClusterThreshold: z.coerce.number().int().min(0).max(100),
-      promoterAutoSuspendMinClaims: z.coerce.number().int().min(1).max(1000),
-      promoterAutoSuspendBadRatePercent: z.coerce
-        .number()
-        .int()
-        .min(0)
-        .max(100),
     })
     .superRefine((values, context) => {
       const levels = [
@@ -156,10 +146,6 @@ export type BonusRiskSettingsDefaults = {
   disposableEmailDomains: string[]
   inviterBindGraceDays: number
   allowBindAfterPaid: boolean
-  selfBindTriggersPostReply: boolean
-  defaultPromoterDailyLimit: number
-  defaultPromoterMonthlyLimit: number
-  blockSameSubnetPromoterClaim: boolean
   checkinRequireT3: boolean
   zeroPaidGuardEnabled: boolean
   zeroPaidGuardApplyToT3: boolean
@@ -177,8 +163,6 @@ export type BonusRiskSettingsDefaults = {
   trustScoreDuplicateIdentityPenalty?: number
   trustScoreSubnetClusterPenalty?: number
   trustScoreSubnetClusterThreshold?: number
-  promoterAutoSuspendMinClaims?: number
-  promoterAutoSuspendBadRatePercent?: number
 }
 
 function parseModelListText(text: string): string[] {
@@ -244,12 +228,6 @@ export function BonusRiskSettingsSection(props: {
     ),
     inviterBindGraceDays: props.defaultValues.inviterBindGraceDays,
     allowBindAfterPaid: props.defaultValues.allowBindAfterPaid,
-    selfBindTriggersPostReply: props.defaultValues.selfBindTriggersPostReply,
-    defaultPromoterDailyLimit: props.defaultValues.defaultPromoterDailyLimit,
-    defaultPromoterMonthlyLimit:
-      props.defaultValues.defaultPromoterMonthlyLimit,
-    blockSameSubnetPromoterClaim:
-      props.defaultValues.blockSameSubnetPromoterClaim,
     checkinRequireT3: props.defaultValues.checkinRequireT3,
     zeroPaidGuardEnabled: props.defaultValues.zeroPaidGuardEnabled,
     zeroPaidGuardApplyToT3: props.defaultValues.zeroPaidGuardApplyToT3,
@@ -273,10 +251,6 @@ export function BonusRiskSettingsSection(props: {
       props.defaultValues.trustScoreSubnetClusterPenalty ?? 20,
     trustScoreSubnetClusterThreshold:
       props.defaultValues.trustScoreSubnetClusterThreshold ?? 2,
-    promoterAutoSuspendMinClaims:
-      props.defaultValues.promoterAutoSuspendMinClaims ?? 10,
-    promoterAutoSuspendBadRatePercent:
-      props.defaultValues.promoterAutoSuspendBadRatePercent ?? 30,
   }
 
   const schema = useMemo(() => createBonusRiskSchema(t), [t])
@@ -399,26 +373,6 @@ export function BonusRiskSettingsSection(props: {
       props.defaultValues.allowBindAfterPaid
     )
     pushIfChanged(
-      'bonus_risk_setting.self_bind_triggers_post_reply',
-      values.selfBindTriggersPostReply,
-      props.defaultValues.selfBindTriggersPostReply
-    )
-    pushIfChanged(
-      'bonus_risk_setting.default_promoter_daily_limit',
-      values.defaultPromoterDailyLimit,
-      props.defaultValues.defaultPromoterDailyLimit
-    )
-    pushIfChanged(
-      'bonus_risk_setting.default_promoter_monthly_limit',
-      values.defaultPromoterMonthlyLimit,
-      props.defaultValues.defaultPromoterMonthlyLimit
-    )
-    pushIfChanged(
-      'bonus_risk_setting.block_same_subnet_promoter_claim',
-      values.blockSameSubnetPromoterClaim,
-      props.defaultValues.blockSameSubnetPromoterClaim
-    )
-    pushIfChanged(
       'bonus_risk_setting.checkin_require_t3',
       values.checkinRequireT3,
       props.defaultValues.checkinRequireT3
@@ -513,16 +467,6 @@ export function BonusRiskSettingsSection(props: {
       'bonus_risk_setting.trust_score_subnet_cluster_threshold',
       values.trustScoreSubnetClusterThreshold,
       initialFormValues.trustScoreSubnetClusterThreshold
-    )
-    pushIfChanged(
-      'bonus_risk_setting.promoter_auto_suspend_min_claims',
-      values.promoterAutoSuspendMinClaims,
-      initialFormValues.promoterAutoSuspendMinClaims
-    )
-    pushIfChanged(
-      'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent',
-      values.promoterAutoSuspendBadRatePercent,
-      initialFormValues.promoterAutoSuspendBadRatePercent
     )
 
     if (updates.length === 0) {
@@ -686,7 +630,7 @@ export function BonusRiskSettingsSection(props: {
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Lifetime one-time reward for official or promoter post replies ({{formattedQuota}})',
+                        'Lifetime one-time reward for post-reply activity codes or admin grants ({{formattedQuota}})',
                         {
                           formattedQuota: formatQuotaPreview(field.value),
                         }
@@ -883,49 +827,7 @@ export function BonusRiskSettingsSection(props: {
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Days after registration during which an unbound user can backfill an inviter or be declared by an authorized promoter.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='defaultPromoterDailyLimit'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Default Promoter Daily Declaration Cap')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input type='number' min={0} max={1000} {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Maximum user ID declarations per 24 hours for promoters without a custom override.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='defaultPromoterMonthlyLimit'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Default Promoter Monthly Declaration Cap')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input type='number' min={0} max={10000} {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Maximum user ID declarations per 30 days for promoters without a custom override.'
+                        'Days after registration during which an unbound user can self-bind an invitation code.'
                       )}
                     </FormDescription>
                     <FormMessage />
@@ -945,60 +847,6 @@ export function BonusRiskSettingsSection(props: {
                       <FormDescription>
                         {t(
                           'When disabled (recommended), users who have already completed external paid orders cannot be retroactively bound to an inviter.'
-                        )}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                        disabled={isBusy}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='selfBindTriggersPostReply'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>
-                        {t(
-                          'Self-binding invite code triggers Post Reply Bonus'
-                        )}
-                      </FormLabel>
-                      <FormDescription>
-                        {t(
-                          'When disabled (recommended), entering an invite code only binds referral attribution; users still receive the Post Reply Bonus via thread reply declaration or admin batch grant.'
-                        )}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                        disabled={isBusy}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='blockSameSubnetPromoterClaim'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>
-                        {t('Block same-subnet promoter self-declarations')}
-                      </FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Reject promoter declarations when the promoter and target account registered from the same IPv4 /24 or IPv6 /64 subnet.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>

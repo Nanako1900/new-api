@@ -19,8 +19,8 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 
 	now := common.GetTimestamp()
 	redemptions := []Redemption{
-		{Id: 1, Name: "alpha-active", Key: "00000000000000000000000000000001", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: 0},
-		{Id: 2, Name: "alpha-future", Key: "00000000000000000000000000000002", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: now + 3600},
+		{Id: 1, Name: "alpha-active", Key: "00000000000000000000000000000001", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: 0, CampaignKey: BenefitTypePostReply},
+		{Id: 2, Name: "alpha-future", Key: "00000000000000000000000000000002", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: now + 3600, CampaignKey: BenefitTypeJoinGroup},
 		{Id: 3, Name: "alpha-expired", Key: "00000000000000000000000000000003", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: now - 10},
 		{Id: 4, Name: "beta-disabled", Key: "00000000000000000000000000000004", Status: common.RedemptionCodeStatusDisabled, ExpiredTime: 0},
 		{Id: 5, Name: "beta-used", Key: "00000000000000000000000000000005", Status: common.RedemptionCodeStatusUsed, ExpiredTime: 0},
@@ -28,13 +28,14 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 	require.NoError(t, DB.Create(&redemptions).Error)
 
 	tests := []struct {
-		name      string
-		keyword   string
-		status    string
-		startIdx  int
-		num       int
-		wantTotal int64
-		wantIds   []int
+		name        string
+		keyword     string
+		status      string
+		campaignKey string
+		startIdx    int
+		num         int
+		wantTotal   int64
+		wantIds     []int
 	}{
 		{
 			name:      "no filters returns all rows",
@@ -48,6 +49,27 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 			num:       10,
 			wantTotal: 3,
 			wantIds:   []int{3, 2, 1},
+		},
+		{
+			name:      "keyword matches exact redemption key",
+			keyword:   "00000000000000000000000000000002",
+			num:       10,
+			wantTotal: 1,
+			wantIds:   []int{2},
+		},
+		{
+			name:        "campaign_key filters post_reply rows",
+			campaignKey: BenefitTypePostReply,
+			num:         10,
+			wantTotal:   1,
+			wantIds:     []int{1},
+		},
+		{
+			name:        "campaign_key none returns regular codes only",
+			campaignKey: "none",
+			num:         10,
+			wantTotal:   3,
+			wantIds:     []int{5, 4, 3},
 		},
 		{
 			name:      "enabled status excludes expired rows",
@@ -88,7 +110,7 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rows, total, err := SearchRedemptions(tt.keyword, tt.status, tt.startIdx, tt.num)
+			rows, total, err := SearchRedemptions(tt.keyword, tt.status, tt.campaignKey, tt.startIdx, tt.num)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantTotal, total)
 			gotIds := make([]int, 0, len(rows))
@@ -207,4 +229,82 @@ func TestRedeemConcurrentSingleSuccess(t *testing.T) {
 	var user User
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
 	assert.Equal(t, 300, user.Quota, "quota must be credited exactly once")
+}
+
+func TestRedeemMultiUseCampaignCodeCapsUsesAndGuardsRisk(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&Redemption{}, &BenefitClaim{}, &UserBonusGrant{}, &UserRiskProfile{}))
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&BenefitClaim{}).Error)
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&UserBonusGrant{}).Error)
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&UserRiskProfile{}).Error)
+	t.Cleanup(func() {
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&BenefitClaim{}).Error)
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&UserBonusGrant{}).Error)
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&UserRiskProfile{}).Error)
+		DB.Exec("DELETE FROM users")
+		DB.Exec("DELETE FROM logs")
+	})
+
+	u1 := &User{Username: "multi-u1", Password: "pw", Email: "u1@qq.com", Status: common.UserStatusEnabled, AffCode: "MU01"}
+	u2 := &User{Username: "multi-u2", Password: "pw", Email: "u2@qq.com", Status: common.UserStatusEnabled, AffCode: "MU02"}
+	u3 := &User{Username: "multi-u3", Password: "pw", Email: "u3@qq.com", Status: common.UserStatusEnabled, AffCode: "MU03"}
+	uBlocked := &User{Username: "multi-blk", Password: "pw", Email: "blk@qq.com", Status: common.UserStatusEnabled, AffCode: "MBLK"}
+	require.NoError(t, DB.Create(u1).Error)
+	require.NoError(t, DB.Create(u2).Error)
+	require.NoError(t, DB.Create(u3).Error)
+	require.NoError(t, DB.Create(uBlocked).Error)
+	require.NoError(t, DB.Create(&UserRiskProfile{UserId: uBlocked.Id, Blocked: true}).Error)
+
+	// Non-campaign multi-use code must be rejected on Insert.
+	nonCampaign := &Redemption{Name: "bad-multi", Key: "BAD-MULTI-01", Quota: 100, MaxUses: 5, CreatedTime: common.GetTimestamp()}
+	require.Error(t, nonCampaign.Insert())
+
+	code := &Redemption{
+		Name:        "thread-promo",
+		Key:         "THREAD-REPLY-01",
+		Status:      common.RedemptionCodeStatusEnabled,
+		Quota:       300000,
+		CampaignKey: BenefitTypePostReply,
+		MaxUses:     2,
+		CreatedTime: common.GetTimestamp(),
+	}
+	require.NoError(t, code.Insert())
+
+	// Content-risk-blocked user is rejected without consuming a use.
+	_, err := Redeem(code.Key, uBlocked.Id)
+	assert.ErrorIs(t, err, ErrRedemptionAccountRestricted)
+	var afterBlocked Redemption
+	require.NoError(t, DB.First(&afterBlocked, code.Id).Error)
+	assert.Equal(t, 0, afterBlocked.UsedCount)
+	assert.Equal(t, common.RedemptionCodeStatusEnabled, afterBlocked.Status)
+
+	// First normal user succeeds and inviter_id stays untouched (0).
+	q1, err := Redeem(code.Key, u1.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q1)
+	var u1After User
+	require.NoError(t, DB.First(&u1After, u1.Id).Error)
+	assert.Equal(t, 0, u1After.InviterId)
+
+	// Same user cannot redeem the shared code twice; used_count stays 1.
+	_, err = Redeem(code.Key, u1.Id)
+	assert.ErrorIs(t, err, ErrRedemptionCampaignClaimed)
+	var afterDup Redemption
+	require.NoError(t, DB.First(&afterDup, code.Id).Error)
+	assert.Equal(t, 1, afterDup.UsedCount)
+	assert.Equal(t, common.RedemptionCodeStatusEnabled, afterDup.Status)
+
+	// Second user succeeds and exhausts the code (used_count=2, status=Used).
+	q2, err := Redeem(code.Key, u2.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q2)
+	var afterExhaust Redemption
+	require.NoError(t, DB.First(&afterExhaust, code.Id).Error)
+	assert.Equal(t, 2, afterExhaust.UsedCount)
+	assert.Equal(t, common.RedemptionCodeStatusUsed, afterExhaust.Status)
+
+	// Third user is rejected once capacity is exhausted.
+	_, err = Redeem(code.Key, u3.Id)
+	assert.ErrorIs(t, err, ErrRedeemFailed)
 }
