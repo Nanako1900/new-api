@@ -173,6 +173,11 @@ export function RedemptionsMutateDrawer({
     !isUpdate ||
     (redemptionLoadState === 'ready' && loadedRedemption?.id === redemptionId)
   const isLoadingRedemption = redemptionLoadState === 'loading'
+  const selectedCampaignKey = form.watch('campaign_key')
+  const selectedMaxUses = form.watch('max_uses')
+  const selectedCustomKey = form.watch('custom_key')
+  const singleCodeLocked =
+    selectedMaxUses > 1 || selectedCustomKey.trim().length > 0
 
   const onSubmit = async (data: RedemptionFormValues) => {
     if (isUpdate && (!currentRow || !loadedRedemption || !isUpdateReady)) {
@@ -426,6 +431,7 @@ export function RedemptionsMutateDrawer({
                               type='number'
                               min='1'
                               max='100'
+                              disabled={singleCodeLocked}
                               placeholder={t('Number of codes to create')}
                               onChange={(e) =>
                                 field.onChange(
@@ -435,9 +441,13 @@ export function RedemptionsMutateDrawer({
                             />
                           </FormControl>
                           <FormDescription>
-                            {t(
-                              'Create multiple redemption codes at once (1-100)'
-                            )}
+                            {singleCodeLocked
+                              ? t(
+                                  'Locked to 1 when using a custom code or multi-use limit.'
+                                )
+                              : t(
+                                  'Create multiple redemption codes at once (1-100)'
+                                )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
@@ -463,6 +473,7 @@ export function RedemptionsMutateDrawer({
                                 field.onChange(value)
                               } else {
                                 field.onChange('')
+                                form.setValue('max_uses', 1)
                               }
                             }}
                           >
@@ -490,7 +501,7 @@ export function RedemptionsMutateDrawer({
                           </Select>
                           <FormDescription>
                             {t(
-                              'When linked to an activity bonus, each user identity can redeem this campaign only once across admin grants, promoter declarations, and redemption codes.'
+                              'When linked to an activity bonus, each user identity can redeem this campaign only once across admin grants and redemption codes, without changing inviter attribution.'
                             )}
                           </FormDescription>
                           <FormMessage />
@@ -498,6 +509,76 @@ export function RedemptionsMutateDrawer({
                       )
                     }}
                   />
+
+                  {selectedCampaignKey !== '' && (
+                    <FormField
+                      control={form.control}
+                      name='max_uses'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Maximum Uses')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              type='number'
+                              min={Math.max(
+                                1,
+                                loadedRedemption?.used_count ?? 1
+                              )}
+                              max={10000}
+                              onChange={(e) => {
+                                const parsed =
+                                  Number.parseInt(e.target.value, 10) || 1
+                                field.onChange(parsed)
+                                if (parsed > 1) {
+                                  form.setValue('count', 1)
+                                }
+                              }}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Total redemptions allowed for this activity code (1-10000). Each user identity can still redeem the campaign only once.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+
+                  {!isUpdate && (
+                    <FormField
+                      control={form.control}
+                      name='custom_key'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Custom Code (Optional)')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              maxLength={32}
+                              placeholder={t(
+                                'Leave blank for random code (e.g. REPLY-2026)'
+                              )}
+                              onChange={(e) => {
+                                field.onChange(e.target.value)
+                                if (e.target.value.trim().length > 0) {
+                                  form.setValue('count', 1)
+                                }
+                              }}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Optional 6-32 characters using letters, numbers, hyphens, or underscores. Creates a single code.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
 
                   <FormField
                     control={form.control}

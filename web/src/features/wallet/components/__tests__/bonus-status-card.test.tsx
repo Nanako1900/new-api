@@ -179,7 +179,7 @@ describe('BonusStatusCard', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Reply with your User ID in promotion threads or redeem an activity code'
+        'Redeem a post-reply activity code or participate in official reply events'
       )
     ).toBeInTheDocument()
     expect(
@@ -273,6 +273,23 @@ describe('BonusStatusCard', () => {
     const shortcut = screen.getByRole('button', { name: 'Go to bind LinuxDO' })
     await user.click(shortcut)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/security' })
+
+    const redeemInput = document.createElement('input')
+    redeemInput.id = 'redemption-code'
+    const scrollSpy = vi
+      .spyOn(redeemInput, 'scrollIntoView')
+      .mockImplementation(() => {})
+    document.body.appendChild(redeemInput)
+    try {
+      const redeemShortcut = screen.getByRole('button', {
+        name: 'Redeem activity code',
+      })
+      await user.click(redeemShortcut)
+      expect(scrollSpy).toHaveBeenCalled()
+      expect(document.activeElement).toBe(redeemInput)
+    } finally {
+      redeemInput.remove()
+    }
   })
 
   test('hides pending unlock alert for high-trust users with granted bonuses', async () => {

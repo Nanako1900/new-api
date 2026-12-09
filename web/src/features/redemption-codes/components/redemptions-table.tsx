@@ -35,6 +35,7 @@ import { getRedemptions, searchRedemptions } from '../api'
 import {
   ERROR_MESSAGES,
   REDEMPTION_STATUS,
+  getRedemptionCampaignOptions,
   getRedemptionStatusOptions,
 } from '../constants'
 import { isRedemptionExpired } from '../lib'
@@ -72,13 +73,21 @@ export function RedemptionsTable() {
     navigate: route.useNavigate(),
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 10 : 20 },
     globalFilter: { enabled: true, key: 'filter' },
-    columnFilters: [{ columnId: 'status', searchKey: 'status', type: 'array' }],
+    columnFilters: [
+      { columnId: 'status', searchKey: 'status', type: 'array' },
+      { columnId: 'campaign_key', searchKey: 'campaign_key', type: 'array' },
+    ],
   })
   const statusFilter =
     (columnFilters.find((filter) => filter.id === 'status')?.value as
       | string[]
       | undefined) ?? []
   const statusFilterValue = statusFilter[0] ?? ''
+  const campaignFilter =
+    (columnFilters.find((filter) => filter.id === 'campaign_key')?.value as
+      | string[]
+      | undefined) ?? []
+  const campaignFilterValue = campaignFilter[0] ?? ''
 
   // Fetch data with React Query
   const { data, isLoading, isFetching } = useQuery({
@@ -88,30 +97,34 @@ export function RedemptionsTable() {
       pagination.pageSize,
       globalFilter,
       statusFilterValue,
+      campaignFilterValue,
       refreshTrigger,
     ],
     queryFn: async () => {
       const hasFilter = globalFilter?.trim()
       const hasStatusFilter = statusFilterValue !== ''
+      const hasCampaignFilter = campaignFilterValue !== ''
+      const hasAnyFilter =
+        Boolean(hasFilter) || hasStatusFilter || hasCampaignFilter
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
       }
 
-      const result =
-        hasFilter || hasStatusFilter
-          ? await searchRedemptions({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilterValue,
-            })
-          : await getRedemptions(params)
+      const result = hasAnyFilter
+        ? await searchRedemptions({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilterValue,
+            campaign_key: campaignFilterValue,
+          })
+        : await getRedemptions(params)
 
       if (!result.success) {
         throw createServerError(
           result,
           t(
-            hasFilter || hasStatusFilter
+            hasAnyFilter
               ? ERROR_MESSAGES.SEARCH_FAILED
               : ERROR_MESSAGES.LOAD_FAILED
           )
@@ -148,12 +161,17 @@ export function RedemptionsTable() {
     onColumnFiltersChange,
     manualPagination: true,
     manualFiltering: true,
+    initialColumnVisibility: { campaign_key: false },
     totalCount: data?.total || 0,
     ensurePageInRange,
   })
 
   const redemptionStatusOptions = useMemo(
     () => getRedemptionStatusOptions(t),
+    [t]
+  )
+  const redemptionCampaignOptions = useMemo(
+    () => getRedemptionCampaignOptions(t),
     [t]
   )
 
@@ -170,13 +188,19 @@ export function RedemptionsTable() {
       skeletonKeyPrefix='redemptions-skeleton'
       applyHeaderSize
       toolbarProps={{
-        searchPlaceholder: t('Filter by name or ID...'),
+        searchPlaceholder: t('Filter by name, code, or ID...'),
         searchDebounceMs: 500,
         filters: [
           {
             columnId: 'status',
             title: t('Status'),
             options: redemptionStatusOptions,
+            singleSelect: true,
+          },
+          {
+            columnId: 'campaign_key',
+            title: t('Activity Bonus Campaign'),
+            options: redemptionCampaignOptions,
             singleSelect: true,
           },
         ],

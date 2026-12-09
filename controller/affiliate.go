@@ -39,7 +39,7 @@ func GetAffiliate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	summary, err := model.GetAffiliateSummaryWithOptions(id, c.Param("id") != "")
+	summary, err := model.GetAffiliateSummary(id)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -73,8 +73,7 @@ func BindInviter(c *gin.Context) {
 		return
 	}
 	recordUserSecurityAudit(c, c.GetInt("id"), "affiliate.self_bind", map[string]any{
-		"inviter_id":    result.InviterID,
-		"reward_status": result.RewardState,
+		"inviter_id": result.InviterID,
 	})
 	common.ApiSuccessT(c, "Invitation code bound successfully", result)
 }
@@ -146,7 +145,6 @@ func ManageAffiliate(c *gin.Context) {
 		return
 	}
 	var err error
-	var responseData any
 	switch action.Action {
 	case "settings":
 		err = model.SetAffiliateSettings(id, action.InviterID, action.RateBPS, c.GetInt("id"), c.GetInt("role"))
@@ -154,14 +152,6 @@ func ManageAffiliate(c *gin.Context) {
 		_, err = model.WithdrawAffiliate(id, c.GetInt("id"), c.GetInt("role"), action.AmountCents, action.ExpectedPaidCents, action.RequestID, action.Note)
 	case "reversal":
 		err = model.ReverseAffiliateOrder(id, c.GetInt("id"), c.GetInt("role"), action.TradeNo, action.Note)
-	case "promoter_claim_settings":
-		err = model.SetPromoterClaimSettings(id, action.CanClaimInvitee, action.DailyClaimLimit, action.MonthlyClaimLimit, c.GetInt("role"))
-	case "revoke_pending_claims":
-		var revoked int64
-		revoked, err = model.RevokePromoterPendingClaims(id, action.Days, c.GetInt("role"))
-		responseData = gin.H{"revoked_count": revoked}
-	case "clear_promoter_suspension":
-		err = model.ClearPromoterClaimSuspension(id, c.GetInt("role"), action.Note)
 	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -172,5 +162,5 @@ func ManageAffiliate(c *gin.Context) {
 		return
 	}
 	recordManageAuditFor(c, id, "user.affiliate."+action.Action, action.VerificationContext())
-	common.ApiSuccess(c, responseData)
+	common.ApiSuccess(c, nil)
 }

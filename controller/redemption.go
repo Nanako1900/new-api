@@ -30,8 +30,13 @@ func GetAllRedemptions(c *gin.Context) {
 func SearchRedemptions(c *gin.Context) {
 	keyword := c.Query("keyword")
 	status := c.Query("status")
+	campaignKey := strings.TrimSpace(c.Query("campaign_key"))
+	if campaignKey != "" && campaignKey != "none" && campaignKey != "regular" && !model.IsValidCampaignBenefitType(campaignKey) {
+		common.ApiError(c, model.ErrInvalidCampaignBenefitType)
+		return
+	}
 	pageInfo := common.GetPageQuery(c)
-	redemptions, total, err := model.SearchRedemptions(keyword, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	redemptions, total, err := model.SearchRedemptions(keyword, status, campaignKey, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -106,9 +111,50 @@ func AddRedemption(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	maxUses := redemption.MaxUses
+	if maxUses <= 0 {
+		maxUses = 1
+	}
+	if maxUses > model.MaxRedemptionUses {
+		common.ApiErrorT(c, "Maximum redemption uses must be between 1 and 10000")
+		return
+	}
+	if maxUses > 1 {
+		if campaignKey == "" {
+			common.ApiErrorT(c, "Multi-use redemption codes must be linked to an activity bonus campaign")
+			return
+		}
+		if redemption.Count > 1 {
+			common.ApiErrorT(c, "Multi-use redemption codes can only be created one at a time")
+			return
+		}
+	}
+	customKey := strings.TrimSpace(redemption.Key)
+	if customKey != "" {
+		if redemption.Count > 1 {
+			common.ApiErrorT(c, "Custom redemption code can only be used when creating a single code")
+			return
+		}
+		if !model.IsValidCustomRedemptionKey(customKey) {
+			common.ApiErrorT(c, "Custom redemption code must be 6-32 characters using letters, numbers, hyphens, or underscores")
+			return
+		}
+		exists, err := model.RedemptionKeyExists(customKey)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if exists {
+			common.ApiErrorT(c, "Redemption code already exists")
+			return
+		}
+	}
 	var keys []string
-	for i := 0; i < redemption.Count; i++ {
-		key := common.GetUUID()
+	for range redemption.Count {
+		key := customKey
+		if key == "" {
+			key = common.GetUUID()
+		}
 		cleanRedemption := model.Redemption{
 			UserId:       c.GetInt("id"),
 			Name:         redemption.Name,
@@ -118,6 +164,7 @@ func AddRedemption(c *gin.Context) {
 			ExpiredTime:  redemption.ExpiredTime,
 			CampaignKey:  campaignKey,
 			MinTrustTier: redemption.MinTrustTier,
+			MaxUses:      maxUses,
 		}
 		err = cleanRedemption.Insert()
 		if err != nil {
@@ -128,9 +175,11 @@ func AddRedemption(c *gin.Context) {
 		keys = append(keys, key)
 	}
 	recordManageAudit(c, "redemption.create", map[string]any{
-		"name":  redemption.Name,
-		"count": redemption.Count,
-		"quota": logger.FormatQuota(redemption.Quota),
+		"name":         redemption.Name,
+		"count":        redemption.Count,
+		"quota":        logger.FormatQuota(redemption.Quota),
+		"campaign_key": campaignKey,
+		"max_uses":     maxUses,
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -189,14 +238,35 @@ func UpdateRedemption(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
 		}
+		maxUses := redemption.MaxUses
+		if maxUses <= 0 {
+			maxUses = max(cleanRedemption.MaxUses, 1)
+		}
+		if maxUses > model.MaxRedemptionUses {
+			common.ApiErrorT(c, "Maximum redemption uses must be between 1 and 10000")
+			return
+		}
+		if maxUses > 1 && campaignKey == "" {
+			common.ApiErrorT(c, "Multi-use redemption codes must be linked to an activity bonus campaign")
+			return
+		}
+		if maxUses < cleanRedemption.UsedCount {
+			common.ApiErrorT(c, "Maximum uses cannot be less than the number of times already redeemed")
+			return
+		}
 		// If you add more fields, please also update redemption.Update()
 		cleanRedemption.Name = redemption.Name
 		cleanRedemption.Quota = redemption.Quota
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
 		cleanRedemption.CampaignKey = campaignKey
 		cleanRedemption.MinTrustTier = redemption.MinTrustTier
+		cleanRedemption.MaxUses = maxUses
 	}
 	if statusOnly != "" {
+		if redemption.Status == common.RedemptionCodeStatusEnabled && cleanRedemption.UsedCount >= max(cleanRedemption.MaxUses, 1) {
+			common.ApiErrorT(c, "Increase maximum uses before re-enabling an exhausted code")
+			return
+		}
 		cleanRedemption.Status = redemption.Status
 	}
 	err = cleanRedemption.Update()

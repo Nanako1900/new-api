@@ -35,6 +35,8 @@ export const redemptionSchema = z.object({
   used_user_id: z.number(),
   campaign_key: z.string().optional(),
   min_trust_tier: z.number().optional(),
+  max_uses: z.number().optional(),
+  used_count: z.number().optional(),
 })
 
 export type Redemption = z.infer<typeof redemptionSchema>
@@ -68,6 +70,7 @@ export interface GetRedemptionsResponse {
 export interface SearchRedemptionsParams {
   keyword?: string
   status?: string
+  campaign_key?: string
   p?: number
   page_size?: number
 }
@@ -75,12 +78,14 @@ export interface SearchRedemptionsParams {
 export interface RedemptionFormData {
   id?: number
   name: string
+  key?: string
   quota: number
   expired_time: number
   count?: number // Only for create
   status?: number // Only for status update
   campaign_key?: string
   min_trust_tier?: number
+  max_uses?: number
 }
 
 // ============================================================================

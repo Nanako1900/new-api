@@ -124,9 +124,11 @@ type BonusRiskSetting struct {
 	CustomDomainDailyRegisterLimit int      `json:"custom_domain_daily_register_limit"`
 	TrustedEmailDomains            []string `json:"trusted_email_domains"`
 	DisposableEmailDomains         []string `json:"disposable_email_domains"`
-	// PR 2: 7-day bidirectional referral attribution & promoter claims
-	InviterBindGraceDays         int  `json:"inviter_bind_grace_days"`
-	AllowBindAfterPaid           bool `json:"allow_bind_after_paid"`
+	// User-side 7-day retroactive referral attribution
+	InviterBindGraceDays int  `json:"inviter_bind_grace_days"`
+	AllowBindAfterPaid   bool `json:"allow_bind_after_paid"`
+	// Deprecated legacy promoter-claim / self-bind-coupling fields retained only
+	// for backward-compatible config deserialization; no longer read by business logic.
 	SelfBindTriggersPostReply    bool `json:"self_bind_triggers_post_reply"`
 	DefaultPromoterDailyLimit    int  `json:"default_promoter_daily_limit"`
 	DefaultPromoterMonthlyLimit  int  `json:"default_promoter_monthly_limit"`

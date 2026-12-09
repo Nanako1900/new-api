@@ -40,7 +40,7 @@ export function TrustScoreSettingsFields(props: { disabled: boolean }) {
     <div className='border-border space-y-4 border-t pt-6'>
       <div>
         <h3 className='text-sm font-semibold'>
-          {t('Registration Trust Score & Promoter Governance')}
+          {t('Registration Trust Score')}
         </h3>
         <p className='text-muted-foreground mt-1 text-xs'>
           {t(
@@ -320,58 +320,6 @@ export function TrustScoreSettingsFields(props: { disabled: boolean }) {
               <FormDescription>
                 {t(
                   'Minimum other accounts on the same IPv4 /24 or IPv6 /64 within 7 days to trigger the cluster penalty (0 disables).'
-                )}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name='promoterAutoSuspendMinClaims'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Promoter Auto-Suspend Minimum Claims')}</FormLabel>
-              <FormControl>
-                <Input
-                  type='number'
-                  min={1}
-                  max={1000}
-                  disabled={props.disabled}
-                  {...field}
-                />
-              </FormControl>
-              <FormDescription>
-                {t(
-                  'Minimum declared invitees before gentle promoter claim auto-suspension is evaluated.'
-                )}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name='promoterAutoSuspendBadRatePercent'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>
-                {t('Promoter Auto-Suspend Bad Invitee Rate (%)')}
-              </FormLabel>
-              <FormControl>
-                <Input
-                  type='number'
-                  min={0}
-                  max={100}
-                  disabled={props.disabled}
-                  {...field}
-                />
-              </FormControl>
-              <FormDescription>
-                {t(
-                  'Automatically pause only promoter declaration privileges when the ratio of banned, content-blocked, or duplicate-identity invitees reaches this percentage (0 disables). Inviter trust score is unaffected.'
                 )}
               </FormDescription>
               <FormMessage />

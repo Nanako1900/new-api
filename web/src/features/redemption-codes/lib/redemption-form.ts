@@ -31,23 +31,71 @@ import type { RedemptionFormData, Redemption } from '../types'
 // Form Schema (use getRedemptionFormSchema(t) in components for i18n messages)
 // ============================================================================
 
+const CUSTOM_KEY_PATTERN = /^[A-Za-z0-9_-]{6,32}$/
+
 export function getRedemptionFormSchema(t: TFunction) {
   const msg = getRedemptionFormErrorMessages(t)
-  return z.object({
-    name: z
-      .string()
-      .min(REDEMPTION_VALIDATION.NAME_MIN_LENGTH, msg.NAME_LENGTH_INVALID)
-      .max(REDEMPTION_VALIDATION.NAME_MAX_LENGTH, msg.NAME_LENGTH_INVALID),
-    quota_dollars: z.number().min(0, t('Quota must be a positive number')),
-    expired_time: z.date().nullable(),
-    count: z
-      .number()
-      .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
-      .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
-      .optional(),
-    campaign_key: z.enum(['', 'post_reply', 'join_group']),
-    min_trust_tier: z.number().int().min(0).max(3),
-  })
+  return z
+    .object({
+      name: z
+        .string()
+        .min(REDEMPTION_VALIDATION.NAME_MIN_LENGTH, msg.NAME_LENGTH_INVALID)
+        .max(REDEMPTION_VALIDATION.NAME_MAX_LENGTH, msg.NAME_LENGTH_INVALID),
+      quota_dollars: z.number().min(0, t('Quota must be a positive number')),
+      expired_time: z.date().nullable(),
+      count: z
+        .number()
+        .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
+        .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
+        .optional(),
+      campaign_key: z.enum(['', 'post_reply', 'join_group']),
+      min_trust_tier: z.number().int().min(0).max(3),
+      max_uses: z
+        .number()
+        .int()
+        .min(REDEMPTION_VALIDATION.MAX_USES_MIN)
+        .max(REDEMPTION_VALIDATION.MAX_USES_MAX),
+      custom_key: z.string().trim(),
+    })
+    .superRefine((values, context) => {
+      if (values.max_uses > 1 && values.campaign_key === '') {
+        context.addIssue({
+          code: 'custom',
+          path: ['max_uses'],
+          message: t(
+            'Multi-use redemption codes must be linked to an activity bonus campaign'
+          ),
+        })
+      }
+      if (values.max_uses > 1 && (values.count ?? 1) > 1) {
+        context.addIssue({
+          code: 'custom',
+          path: ['count'],
+          message: t(
+            'Multi-use redemption codes can only be created one at a time'
+          ),
+        })
+      }
+      if (values.custom_key !== '') {
+        if ((values.count ?? 1) > 1) {
+          context.addIssue({
+            code: 'custom',
+            path: ['custom_key'],
+            message: t(
+              'Custom redemption code can only be used when creating a single code'
+            ),
+          })
+        } else if (!CUSTOM_KEY_PATTERN.test(values.custom_key)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['custom_key'],
+            message: t(
+              'Custom redemption code must be 6-32 characters using letters, numbers, hyphens, or underscores'
+            ),
+          })
+        }
+      }
+    })
 }
 
 export type RedemptionFormValues = {
@@ -57,6 +105,8 @@ export type RedemptionFormValues = {
   count?: number
   campaign_key: '' | 'post_reply' | 'join_group'
   min_trust_tier: number
+  max_uses: number
+  custom_key: string
 }
 
 // ============================================================================
@@ -70,6 +120,8 @@ export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
   count: 1,
   campaign_key: '',
   min_trust_tier: 0,
+  max_uses: 1,
+  custom_key: '',
 }
 
 // ============================================================================
@@ -82,15 +134,19 @@ export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
 export function transformFormDataToPayload(
   data: RedemptionFormValues
 ): RedemptionFormData {
+  const customKey = data.custom_key.trim()
+  const maxUses = data.campaign_key !== '' ? Math.max(1, data.max_uses || 1) : 1
   return {
     name: data.name,
+    ...(customKey ? { key: customKey } : {}),
     quota: parseQuotaFromDollars(data.quota_dollars),
     expired_time: data.expired_time
       ? Math.floor(data.expired_time.getTime() / 1000)
       : 0,
-    count: data.count || 1,
+    count: maxUses > 1 || customKey ? 1 : data.count || 1,
     campaign_key: data.campaign_key || '',
     min_trust_tier: data.min_trust_tier || 0,
+    max_uses: maxUses,
   }
 }
 
@@ -115,5 +171,7 @@ export function transformRedemptionToFormDefaults(
     count: 1,
     campaign_key: campaignKey,
     min_trust_tier: redemption.min_trust_tier ?? 0,
+    max_uses: Math.max(1, redemption.max_uses ?? 1),
+    custom_key: '',
   }
 }

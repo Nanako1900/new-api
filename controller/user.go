@@ -1307,7 +1307,9 @@ func TopUp(c *gin.Context) {
 	}
 	quota, err := model.Redeem(req.Key, id)
 	if err != nil {
-		if errors.Is(err, model.ErrRedemptionCampaignClaimed) || errors.Is(err, model.ErrRedemptionTrustTierRequired) {
+		if errors.Is(err, model.ErrRedemptionCampaignClaimed) ||
+			errors.Is(err, model.ErrRedemptionTrustTierRequired) ||
+			errors.Is(err, model.ErrRedemptionAccountRestricted) {
 			common.ApiError(c, err)
 			return
 		}

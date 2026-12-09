@@ -31,7 +31,8 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
@@ -76,7 +77,8 @@ interface RedemptionsMobileListProps {
 }
 
 export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const rows = props.table.getRowModel().rows
 
   if (props.isLoading) return <RedemptionsMobileSkeleton />
@@ -110,7 +112,12 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
           redemption.status
         )
         const statusConfig = REDEMPTION_STATUSES[redemption.status]
-        const maskedKey = `${redemption.key.slice(0, 8)}******${redemption.key.slice(-8)}`
+        const maskedKey =
+          redemption.key.length >= 20
+            ? `${redemption.key.slice(0, 8)}******${redemption.key.slice(-8)}`
+            : `${redemption.key.slice(0, 3)}****${redemption.key.slice(-3)}`
+        const maxUses = Math.max(1, redemption.max_uses ?? 1)
+        const usedCount = redemption.used_count ?? 0
 
         return (
           <div
@@ -167,6 +174,18 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                 {formatQuota(redemption.quota)}
               </span>
             </div>
+
+            {maxUses > 1 && (
+              <div className='flex items-center justify-between gap-2 text-xs'>
+                <span className='text-muted-foreground'>
+                  {t('Maximum Uses')}
+                </span>
+                <span className='font-medium tabular-nums'>
+                  {formatNumber(usedCount, locale)} /{' '}
+                  {formatNumber(maxUses, locale)}
+                </span>
+              </div>
+            )}
           </div>
         )
       })}

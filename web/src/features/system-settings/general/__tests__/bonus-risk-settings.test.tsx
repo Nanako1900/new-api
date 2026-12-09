@@ -57,10 +57,6 @@ function renderBonusRiskSection(
     disposableEmailDomains: [],
     inviterBindGraceDays: 7,
     allowBindAfterPaid: false,
-    selfBindTriggersPostReply: false,
-    defaultPromoterDailyLimit: 20,
-    defaultPromoterMonthlyLimit: 200,
-    blockSameSubnetPromoterClaim: true,
     checkinRequireT3: false,
     zeroPaidGuardEnabled: false,
     zeroPaidGuardApplyToT3: false,
@@ -78,8 +74,6 @@ function renderBonusRiskSection(
     trustScoreDuplicateIdentityPenalty: 25,
     trustScoreSubnetClusterPenalty: 20,
     trustScoreSubnetClusterThreshold: 2,
-    promoterAutoSuspendMinClaims: 10,
-    promoterAutoSuspendBadRatePercent: 30,
     ...overrides,
   }
 
@@ -184,7 +178,7 @@ describe('BonusRiskSettingsSection', () => {
     })
   })
 
-  test('validates monotonic LinuxDO trust scores and submits trust and promoter governance options even when bonus engine is off', async () => {
+  test('validates monotonic LinuxDO trust scores and submits trust score options even when bonus engine is off', async () => {
     const user = userEvent.setup()
     renderBonusRiskSection({ enabled: false })
 
@@ -207,12 +201,6 @@ describe('BonusRiskSettingsSection', () => {
     await user.clear(tl1Input)
     await user.type(tl1Input, '75')
 
-    const badRateInput = screen.getByLabelText(
-      'Promoter Auto-Suspend Bad Invitee Rate (%)'
-    )
-    await user.clear(badRateInput)
-    await user.type(badRateInput, '25')
-
     await user.click(
       screen.getByRole('button', { name: 'Save bonus and risk settings' })
     )
@@ -221,10 +209,6 @@ describe('BonusRiskSettingsSection', () => {
       expect(api.put).toHaveBeenCalledWith('/api/option/', {
         key: 'bonus_risk_setting.trust_score_linuxdo_tl1',
         value: '75',
-      })
-      expect(api.put).toHaveBeenCalledWith('/api/option/', {
-        key: 'bonus_risk_setting.promoter_auto_suspend_bad_rate_percent',
-        value: '25',
       })
     })
   })

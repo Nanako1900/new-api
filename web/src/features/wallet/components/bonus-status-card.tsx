@@ -212,7 +212,7 @@ export function BonusStatusCard() {
                     break
                   case 'post_reply':
                     claimHint = t(
-                      'Reply with your User ID in promotion threads or redeem an activity code'
+                      'Redeem a post-reply activity code or participate in official reply events'
                     )
                     break
                   case 'join_group':
@@ -232,6 +232,22 @@ export function BonusStatusCard() {
                 grant.status === 'not_claimed' &&
                 !overview.has_linuxdo &&
                 overview.pending_total_quota === 0
+
+              const showRedeemCodeShortcut =
+                grant.benefit_type === 'post_reply' &&
+                grant.status === 'not_claimed'
+
+              const handleJumpToRedeem = () => {
+                const input =
+                  document.querySelector<HTMLElement>('#redemption-code')
+                if (input) {
+                  input.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  input.focus()
+                  return
+                }
+                const section = document.querySelector('#wallet-add-funds')
+                section?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
 
               const cardContent = (
                 <>
@@ -275,6 +291,16 @@ export function BonusStatusCard() {
                         onClick={() => void navigate({ to: '/security' })}
                       >
                         {t('Go to bind LinuxDO')}
+                      </Button>
+                    )}
+                    {showRedeemCodeShortcut && (
+                      <Button
+                        variant='link'
+                        size='sm'
+                        className='h-auto p-0 text-xs'
+                        onClick={handleJumpToRedeem}
+                      >
+                        {t('Redeem activity code')}
                       </Button>
                     )}
                   </div>

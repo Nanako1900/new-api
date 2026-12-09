@@ -28,7 +28,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired, isTimestampExpired } from '../lib'
@@ -36,7 +37,8 @@ import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return [
     {
       id: 'select',
@@ -164,7 +166,10 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       cell: function CodeCell({ row }) {
         const redemption = row.original
         const key = redemption.key
-        const maskedKey = `${key.slice(0, 8)}${'*'.repeat(16)}${key.slice(-8)}`
+        const maskedKey =
+          key.length >= 20
+            ? `${key.slice(0, 8)}${'*'.repeat(16)}${key.slice(-8)}`
+            : `${key.slice(0, 3)}****${key.slice(-3)}`
 
         return (
           <MaskedValueDisplay
@@ -242,6 +247,42 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       cell: ({ row }) => {
         const userId = row.getValue('used_user_id') as number
         const redemption = row.original
+        const maxUses = Math.max(1, redemption.max_uses ?? 1)
+        const usedCount = redemption.used_count ?? 0
+
+        if (maxUses > 1) {
+          const usageLabel = `${formatNumber(usedCount, locale)} / ${formatNumber(maxUses, locale)}`
+          return (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <StatusBadge
+                    label={usageLabel}
+                    variant={usedCount >= maxUses ? 'neutral' : 'info'}
+                    copyable={false}
+                    className='cursor-help tabular-nums'
+                  />
+                }
+              />
+              <TooltipContent>
+                <div className='space-y-1 text-xs'>
+                  <div>
+                    {t('Redeemed {{used}} of {{max}} times', {
+                      used: formatNumber(usedCount, locale),
+                      max: formatNumber(maxUses, locale),
+                    })}
+                  </div>
+                  {redemption.redeemed_time > 0 && (
+                    <div>
+                      {t('Last redeemed:')}{' '}
+                      {formatTimestampToDate(redemption.redeemed_time)}
+                    </div>
+                  )}
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          )
+        }
 
         if (userId === 0) {
           return <span className='text-muted-foreground text-sm'>-</span>
@@ -276,6 +317,15 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
         )
       },
       size: 140,
+    },
+    {
+      id: 'campaign_key',
+      accessorKey: 'campaign_key',
+      header: () => null,
+      cell: () => null,
+      enableHiding: false,
+      enableSorting: false,
+      meta: { mobileHidden: true },
     },
     {
       id: 'actions',

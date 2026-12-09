@@ -381,11 +381,13 @@ describe('redemption drawer', () => {
     expect(updates[0]?.quota).toBe(1000001)
   })
 
-  test('preserves campaign_key and min_trust_tier when loading and updating a campaign redemption code', async () => {
+  test('preserves campaign_key, min_trust_tier, and max_uses when loading and updating a multi-use campaign redemption code', async () => {
     const original: Redemption = {
       ...redemption(5, 300000),
       campaign_key: 'join_group',
       min_trust_tier: 3,
+      max_uses: 50,
+      used_count: 12,
     }
     const updates: Array<Record<string, unknown>> = []
     apiClient.get = async () => ({ data: { success: true, data: original } })
@@ -403,7 +405,12 @@ describe('redemption drawer', () => {
     expect(
       screen.getByRole('combobox', { name: 'Minimum Trust Tier' })
     ).toHaveTextContent('T3 (LinuxDO TL≥1 or Paid)')
+    const maxUsesInput = screen.getByLabelText(
+      'Maximum Uses'
+    ) as HTMLInputElement
+    expect(maxUsesInput).toHaveValue(50)
 
+    changeInput(maxUsesInput, '80')
     submitForm()
     await waitFor(() => expect(updates).toHaveLength(1))
     expect(updates[0]).toEqual(
@@ -411,6 +418,7 @@ describe('redemption drawer', () => {
         id: 5,
         campaign_key: 'join_group',
         min_trust_tier: 3,
+        max_uses: 80,
       })
     )
   })
