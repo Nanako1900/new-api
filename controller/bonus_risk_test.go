@@ -827,6 +827,7 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, 0, legacyRedeem.MinTrustTier)
 					assert.Equal(t, 1, legacyRedeem.MaxUses)
 					assert.Equal(t, 0, legacyRedeem.UsedCount)
+					assert.Equal(t, 0, legacyRedeem.InviterId)
 				}
 
 				oldDB, oldLogDB := model.DB, model.LOG_DB
@@ -976,35 +977,44 @@ func TestBonusRiskDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.First(&code2Check, code2.Id).Error)
 				assert.Equal(t, common.RedemptionCodeStatusEnabled, code2Check.Status)
 
-				// Multi-use custom-key post_reply campaign code across all 3 dialects:
+				// Multi-use custom-key post_reply campaign code with optional InviterId across all 3 dialects:
 				// verifies PostgreSQL char(32) trimming, ContentRiskBlocked rejection,
-				// per-identity dedup, exhaustion at max_uses, and zero inviter_id mutation.
+				// per-identity dedup, opportunistic inviter binding for unbound users,
+				// preserving existing inviters, and exhaustion at max_uses.
 				sharedCode := &model.Redemption{
 					UserId: promoter.Id, Name: "linuxdo-thread", Key: "THREAD-REPLY-2026",
 					Status: common.RedemptionCodeStatusEnabled, Quota: 300000,
 					CreatedTime: common.GetTimestamp(), CampaignKey: model.BenefitTypePostReply, MaxUses: 2,
+					InviterId: promoter.Id,
 				}
 				require.NoError(t, sharedCode.Insert())
-				var fetchedShared model.Redemption
-				require.NoError(t, db.First(&fetchedShared, sharedCode.Id).Error)
+				fetchedShared, err := model.GetRedemptionById(sharedCode.Id)
+				require.NoError(t, err)
 				assert.Equal(t, "THREAD-REPLY-2026", fetchedShared.Key)
+				assert.Equal(t, promoter.Id, fetchedShared.InviterId)
+				assert.Equal(t, "Matrix Promoter", fetchedShared.InviterName)
 
 				_, err = model.Redeem(sharedCode.Key, riskBlocked.Id)
 				assert.ErrorIs(t, err, model.ErrRedemptionAccountRestricted)
 
+				// Unbound new invitee gets quota AND binds to promoter via code's optional InviterId.
 				qInv, err := model.Redeem(sharedCode.Key, invitee.Id)
 				require.NoError(t, err)
 				assert.Equal(t, 300000, qInv)
 				var inviteeAfter model.User
 				require.NoError(t, db.First(&inviteeAfter, invitee.Id).Error)
-				assert.Equal(t, 0, inviteeAfter.InviterId, "redemption code must never alter inviter_id")
+				assert.Equal(t, promoter.Id, inviteeAfter.InviterId)
 
 				_, err = model.Redeem(sharedCode.Key, invitee.Id)
 				assert.ErrorIs(t, err, model.ErrRedemptionCampaignClaimed)
 
+				// Already-bound selfBinder gets quota without error or inviter change.
 				qSelf, err := model.Redeem(sharedCode.Key, selfBinder.Id)
 				require.NoError(t, err)
 				assert.Equal(t, 300000, qSelf)
+				var selfBinderAfter model.User
+				require.NoError(t, db.First(&selfBinderAfter, selfBinder.Id).Error)
+				assert.Equal(t, promoter.Id, selfBinderAfter.InviterId)
 
 				var exhaustedShared model.Redemption
 				require.NoError(t, db.First(&exhaustedShared, sharedCode.Id).Error)

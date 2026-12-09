@@ -37,6 +37,8 @@ export const redemptionSchema = z.object({
   min_trust_tier: z.number().optional(),
   max_uses: z.number().optional(),
   used_count: z.number().optional(),
+  inviter_id: z.number().optional(),
+  inviter_name: z.string().optional(),
 })
 
 export type Redemption = z.infer<typeof redemptionSchema>
@@ -86,6 +88,7 @@ export interface RedemptionFormData {
   campaign_key?: string
   min_trust_tier?: number
   max_uses?: number
+  inviter_id?: number
 }
 
 // ============================================================================

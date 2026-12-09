@@ -56,6 +56,7 @@ export function getRedemptionFormSchema(t: TFunction) {
         .min(REDEMPTION_VALIDATION.MAX_USES_MIN)
         .max(REDEMPTION_VALIDATION.MAX_USES_MAX),
       custom_key: z.string().trim(),
+      inviter_id: z.number().int().min(0),
     })
     .superRefine((values, context) => {
       if (values.max_uses > 1 && values.campaign_key === '') {
@@ -107,6 +108,7 @@ export type RedemptionFormValues = {
   min_trust_tier: number
   max_uses: number
   custom_key: string
+  inviter_id: number
 }
 
 // ============================================================================
@@ -122,6 +124,7 @@ export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
   min_trust_tier: 0,
   max_uses: 1,
   custom_key: '',
+  inviter_id: 0,
 }
 
 // ============================================================================
@@ -147,6 +150,7 @@ export function transformFormDataToPayload(
     campaign_key: data.campaign_key || '',
     min_trust_tier: data.min_trust_tier || 0,
     max_uses: maxUses,
+    inviter_id: data.inviter_id || 0,
   }
 }
 
@@ -173,5 +177,6 @@ export function transformRedemptionToFormDefaults(
     min_trust_tier: redemption.min_trust_tier ?? 0,
     max_uses: Math.max(1, redemption.max_uses ?? 1),
     custom_key: '',
+    inviter_id: redemption.inviter_id ?? 0,
   }
 }

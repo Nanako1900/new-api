@@ -7,8 +7,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const MaxRedemptionUses = 10000
@@ -30,6 +32,8 @@ type Redemption struct {
 	MinTrustTier int            `json:"min_trust_tier,omitempty" gorm:"type:int;not null;default:0"`
 	MaxUses      int            `json:"max_uses" gorm:"type:int;not null;default:1"`
 	UsedCount    int            `json:"used_count" gorm:"type:int;not null;default:0"`
+	InviterId    int            `json:"inviter_id,omitempty" gorm:"type:int;not null;default:0;index"`
+	InviterName  string         `json:"inviter_name,omitempty" gorm:"-"`
 }
 
 // AfterFind trims right-padded spaces returned by PostgreSQL char(32) for
@@ -73,6 +77,40 @@ func RedemptionKeyExists(key string) (bool, error) {
 	return count > 0, err
 }
 
+func populateRedemptionInviterNames(redemptions []*Redemption) {
+	if len(redemptions) == 0 {
+		return
+	}
+	inviterIDs := make([]int, 0, len(redemptions))
+	seen := make(map[int]struct{}, len(redemptions))
+	for _, r := range redemptions {
+		if r == nil || r.InviterId <= 0 {
+			continue
+		}
+		if _, ok := seen[r.InviterId]; ok {
+			continue
+		}
+		seen[r.InviterId] = struct{}{}
+		inviterIDs = append(inviterIDs, r.InviterId)
+	}
+	if len(inviterIDs) == 0 {
+		return
+	}
+	var users []User
+	if err := DB.Unscoped().Select("id", "display_name", "username").Where("id IN ?", inviterIDs).Find(&users).Error; err != nil {
+		return
+	}
+	names := make(map[int]string, len(users))
+	for _, u := range users {
+		names[u.Id] = affiliateDisplayName(u.DisplayName, u.Username)
+	}
+	for _, r := range redemptions {
+		if r != nil && r.InviterId > 0 {
+			r.InviterName = names[r.InviterId]
+		}
+	}
+}
+
 func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
 	// 开始事务
 	tx := DB.Begin()
@@ -104,6 +142,7 @@ func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total 
 		return nil, 0, err
 	}
 
+	populateRedemptionInviterNames(redemptions)
 	return redemptions, total, nil
 }
 
@@ -177,6 +216,7 @@ func SearchRedemptions(keyword string, status string, campaignKey string, startI
 		return nil, 0, err
 	}
 
+	populateRedemptionInviterNames(redemptions)
 	return redemptions, total, nil
 }
 
@@ -187,7 +227,125 @@ func GetRedemptionById(id int) (*Redemption, error) {
 	redemption := Redemption{Id: id}
 	var err error = nil
 	err = DB.First(&redemption, "id = ?", id).Error
+	if err == nil && redemption.InviterId > 0 {
+		populateRedemptionInviterNames([]*Redemption{&redemption})
+	}
 	return &redemption, err
+}
+
+// tryBindInviterOnRedeemTx opportunistically binds an unbound user within the
+// active inviter-binding grace window to a redemption code's optional inviter.
+// Existing inviters, expired grace windows, paid users (when disallowed),
+// disabled inviters, self-invites, and cycles are skipped silently without
+// failing redemption. Caller must hold AffiliateGraphLock and lockForUpdate on user.
+func tryBindInviterOnRedeemTx(tx *gorm.DB, user *User, inviterID int, now int64) (boundInviterID int, creditedInviterBonus int, err error) {
+	if user == nil || inviterID <= 0 || inviterID == user.Id || user.Status != common.UserStatusEnabled {
+		return 0, 0, nil
+	}
+	if user.InviterId != 0 || user.CreatedAt <= 0 || now > user.CreatedAt+inviterBindWindowSeconds() {
+		return 0, 0, nil
+	}
+	changed, err := hasPriorInviterChange(tx, user.Id)
+	if err != nil {
+		return 0, 0, err
+	}
+	if changed {
+		return 0, 0, nil
+	}
+	cfg := operation_setting.GetBonusRiskSetting()
+	if cfg.Enabled && !cfg.AllowBindAfterPaid {
+		paid, err := QueryUserRealPaidCNYWithTx(tx, user.Id)
+		if err != nil {
+			return 0, 0, err
+		}
+		if paid > 0 {
+			return 0, 0, nil
+		}
+	}
+
+	var inviter User
+	if err := tx.Select("id", "status", "inviter_id").First(&inviter, inviterID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, 0, nil
+		}
+		return 0, 0, err
+	}
+	if inviter.Status != common.UserStatusEnabled {
+		return 0, 0, nil
+	}
+
+	seen := map[int]bool{user.Id: true, inviter.Id: true}
+	for id := inviter.InviterId; id != 0; {
+		if seen[id] {
+			return 0, 0, nil
+		}
+		seen[id] = true
+		var parent User
+		if err := tx.Unscoped().Select("id", "inviter_id").First(&parent, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				break
+			}
+			return 0, 0, err
+		}
+		id = parent.InviterId
+	}
+
+	var account AffiliateAccount
+	if err := tx.Select("rate_bps").Where("user_id = ?", user.Id).Find(&account).Error; err != nil {
+		return 0, 0, err
+	}
+
+	bindRes := tx.Model(&User{}).
+		Where("id = ? AND inviter_id = 0", user.Id).
+		Update("inviter_id", inviter.Id)
+	if bindRes.Error != nil {
+		return 0, 0, bindRes.Error
+	}
+	if bindRes.RowsAffected != 1 {
+		return 0, 0, nil
+	}
+
+	change := AffiliateChange{
+		UserID:     user.Id,
+		OldInviter: 0,
+		NewInviter: inviter.Id,
+		OldRateBPS: account.RateBPS,
+		NewRateBPS: account.RateBPS,
+		OperatorID: user.Id,
+		CreatedAt:  now,
+	}
+	if err := tx.Create(&change).Error; err != nil {
+		return 0, 0, err
+	}
+
+	inviterBonus := 0
+	if operation_setting.IsPaymentComplianceConfirmed() && common.QuotaForInviter > 0 {
+		if common.ValidateWalletQuota(common.QuotaForInviter) == nil {
+			inviterBonus = common.QuotaForInviter
+		}
+	}
+	if inviterBonus > 0 {
+		res := tx.Model(&User{}).
+			Where("id = ? AND aff_quota <= ? AND aff_history <= ?",
+				inviter.Id, common.MaxWalletQuota-inviterBonus, common.MaxWalletQuota-inviterBonus).
+			Updates(map[string]any{
+				"aff_count":   gorm.Expr("aff_count + ?", 1),
+				"aff_quota":   gorm.Expr("aff_quota + ?", inviterBonus),
+				"aff_history": gorm.Expr("aff_history + ?", inviterBonus),
+			})
+		if res.Error != nil {
+			return 0, 0, res.Error
+		}
+		if res.RowsAffected == 1 {
+			return inviter.Id, inviterBonus, nil
+		}
+	}
+	if err := tx.Model(&User{}).
+		Where("id = ?", inviter.Id).
+		Update("aff_count", gorm.Expr("aff_count + ?", 1)).Error; err != nil {
+		return 0, 0, err
+	}
+	return inviter.Id, 0, nil
 }
 
 func Redeem(key string, userId int) (quota int, err error) {
@@ -199,6 +357,8 @@ func Redeem(key string, userId int) (quota int, err error) {
 		return 0, errors.New("invalid user id")
 	}
 	redemption := &Redemption{}
+	boundInviterID := 0
+	creditedInviterBonus := 0
 
 	keyCol := redemptionKeyColumn()
 	common.RandomSleep()
@@ -218,11 +378,24 @@ func Redeem(key string, userId int) (quota int, err error) {
 			return errors.New("redemption code already used")
 		}
 		now := common.GetTimestamp()
-		if redemption.CampaignKey != "" || redemption.MinTrustTier > 0 {
-			var user User
+		// Acquire AffiliateGraphLock before locking users to keep the same lock
+		// hierarchy as BindInviterByAffCode / SetAffiliateSettings.
+		if redemption.InviterId > 0 {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&AffiliateGraphLock{ID: 1}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&AffiliateGraphLock{}).Where("id = ?", 1).Update("version", gorm.Expr("version + 1")).Error; err != nil {
+				return err
+			}
+		}
+		var user User
+		needsUserLock := redemption.CampaignKey != "" || redemption.MinTrustTier > 0 || redemption.InviterId > 0
+		if needsUserLock {
 			if err := lockForUpdate(tx).First(&user, userId).Error; err != nil {
 				return err
 			}
+		}
+		if redemption.CampaignKey != "" || redemption.MinTrustTier > 0 {
 			if user.Status != common.UserStatusEnabled {
 				return ErrRedemptionAccountRestricted
 			}
@@ -318,7 +491,16 @@ func Redeem(key string, userId int) (quota int, err error) {
 				return err
 			}
 		}
-		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
+		if err := creditTopUpQuota(tx, userId, redemption.Quota, nil); err != nil {
+			return err
+		}
+		if redemption.InviterId > 0 {
+			boundInviterID, creditedInviterBonus, err = tryBindInviterOnRedeemTx(tx, &user, redemption.InviterId, now)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		if errors.Is(err, ErrRedemptionCampaignClaimed) ||
@@ -331,6 +513,9 @@ func Redeem(key string, userId int) (quota int, err error) {
 	}
 	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
+	if boundInviterID > 0 && creditedInviterBonus > 0 {
+		RecordLog(boundInviterID, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(creditedInviterBonus)}))
+	}
 	return redemption.Quota, nil
 }
 
@@ -349,6 +534,9 @@ func (redemption *Redemption) Insert() error {
 	}
 	if redemption.MaxUses > 1 && strings.TrimSpace(redemption.CampaignKey) == "" {
 		return errors.New("multi-use redemption code requires campaign_key")
+	}
+	if redemption.InviterId < 0 {
+		return errors.New("invalid inviter_id")
 	}
 	var err error
 	err = DB.Create(redemption).Error
@@ -377,8 +565,11 @@ func (redemption *Redemption) Update() error {
 	if redemption.MaxUses > 1 && strings.TrimSpace(redemption.CampaignKey) == "" {
 		return errors.New("multi-use redemption code requires campaign_key")
 	}
+	if redemption.InviterId < 0 {
+		return errors.New("invalid inviter_id")
+	}
 	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time", "campaign_key", "min_trust_tier", "max_uses").Updates(redemption).Error
+	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time", "campaign_key", "min_trust_tier", "max_uses", "inviter_id").Updates(redemption).Error
 	return err
 }
 

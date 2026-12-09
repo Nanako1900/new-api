@@ -103,6 +103,17 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
                 copyable={false}
               />
             )}
+            {(redemption.inviter_id ?? 0) > 0 && (
+              <StatusBadge
+                label={t('Inviter: {{name}}', {
+                  name: redemption.inviter_name
+                    ? `${redemption.inviter_name} (#${redemption.inviter_id})`
+                    : `#${redemption.inviter_id}`,
+                })}
+                variant='neutral'
+                copyable={false}
+              />
+            )}
           </div>
         )
       },

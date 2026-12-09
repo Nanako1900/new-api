@@ -31,6 +31,7 @@ import {
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
   FormControl,
@@ -41,6 +42,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -57,6 +59,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { searchUsers } from '@/features/users/api'
+import { useDebounce } from '@/hooks/use-debounce'
 import {
   formatQuotaWithCurrency,
   getCurrencyDisplay,
@@ -68,6 +72,7 @@ import {
   parseQuotaFromDollars,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { addTimeToDate } from '@/lib/time'
 
 import { createRedemption, updateRedemption, getRedemption } from '../api'
@@ -111,6 +116,17 @@ export function RedemptionsMutateDrawer({
   const [loadedRedemption, setLoadedRedemption] = useState<Redemption | null>(
     null
   )
+  const [inviterSearch, setInviterSearch] = useState('')
+  const [inviterSearching, setInviterSearching] = useState(false)
+  const [inviterSearchError, setInviterSearchError] = useState(false)
+  const [inviterCandidates, setInviterCandidates] = useState<
+    Array<{ value: string; label: string }>
+  >([])
+  const [selectedInviterOption, setSelectedInviterOption] = useState<{
+    value: string
+    label: string
+  } | null>(null)
+  const debouncedInviterSearch = useDebounce(inviterSearch, 250)
 
   const form = useForm<RedemptionFormValues>({
     resolver: zodResolver(getRedemptionFormSchema(t)),
@@ -123,6 +139,10 @@ export function RedemptionsMutateDrawer({
       form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
       setRedemptionLoadState('idle')
       setLoadedRedemption(null)
+      setInviterSearch('')
+      setInviterCandidates([])
+      setSelectedInviterOption(null)
+      setInviterSearchError(false)
       return
     }
 
@@ -130,6 +150,10 @@ export function RedemptionsMutateDrawer({
       form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
       setRedemptionLoadState('ready')
       setLoadedRedemption(null)
+      setInviterSearch('')
+      setInviterCandidates([])
+      setSelectedInviterOption(null)
+      setInviterSearchError(false)
       return
     }
 
@@ -168,6 +192,41 @@ export function RedemptionsMutateDrawer({
       ignoreResult = true
     }
   }, [open, isUpdate, redemptionId, form, t])
+
+  useEffect(() => {
+    const keyword = debouncedInviterSearch.trim()
+    if (!open || keyword.length === 0) {
+      setInviterCandidates([])
+      setInviterSearching(false)
+      setInviterSearchError(false)
+      return
+    }
+    let ignore = false
+    setInviterSearching(true)
+    setInviterSearchError(false)
+    void searchUsers({ keyword, page_size: 20 })
+      .then((response) => {
+        if (ignore) return
+        const items = requireServerSuccess(response).data?.items ?? []
+        setInviterCandidates(
+          items.map((candidate) => ({
+            value: String(candidate.id),
+            label: `${candidate.display_name || candidate.username} (#${candidate.id})`,
+          }))
+        )
+      })
+      .catch(() => {
+        if (ignore) return
+        setInviterSearchError(true)
+        setInviterCandidates([])
+      })
+      .finally(() => {
+        if (!ignore) setInviterSearching(false)
+      })
+    return () => {
+      ignore = true
+    }
+  }, [open, debouncedInviterSearch])
 
   const isUpdateReady =
     !isUpdate ||
@@ -278,6 +337,27 @@ export function RedemptionsMutateDrawer({
     '0': t('No restriction'),
     '2': t('T2 (Verified / OAuth)'),
     '3': t('T3 (LinuxDO TL≥1 or Paid)'),
+  }
+  const inviterOptions = [{ value: '0', label: t('No inviter') }]
+  const loadedInviterId = loadedRedemption?.inviter_id ?? 0
+  if (loadedInviterId > 0) {
+    inviterOptions.push({
+      value: String(loadedInviterId),
+      label: `${loadedRedemption?.inviter_name || t('Inviter')} (#${loadedInviterId})`,
+    })
+  }
+  if (
+    selectedInviterOption &&
+    !inviterOptions.some(
+      (option) => option.value === selectedInviterOption.value
+    )
+  ) {
+    inviterOptions.push(selectedInviterOption)
+  }
+  for (const candidate of inviterCandidates) {
+    if (!inviterOptions.some((option) => option.value === candidate.value)) {
+      inviterOptions.push(candidate)
+    }
   }
 
   return (
@@ -501,7 +581,7 @@ export function RedemptionsMutateDrawer({
                           </Select>
                           <FormDescription>
                             {t(
-                              'When linked to an activity bonus, each user identity can redeem this campaign only once across admin grants and redemption codes, without changing inviter attribution.'
+                              'When linked to an activity bonus, each user identity can redeem this campaign only once across admin grants and redemption codes.'
                             )}
                           </FormDescription>
                           <FormMessage />
@@ -627,6 +707,62 @@ export function RedemptionsMutateDrawer({
                         </FormItem>
                       )
                     }}
+                  />
+
+                  <div className='space-y-2'>
+                    <Label htmlFor='redemption-inviter-search'>
+                      {t('Search inviter by ID or username')}
+                    </Label>
+                    <Input
+                      id='redemption-inviter-search'
+                      value={inviterSearch}
+                      onChange={(event) => setInviterSearch(event.target.value)}
+                      placeholder={t('Optional: search user ID or username')}
+                    />
+                    {inviterSearching && (
+                      <p
+                        role='status'
+                        className='text-muted-foreground text-xs'
+                      >
+                        {t('Loading...')}
+                      </p>
+                    )}
+                    {inviterSearchError && (
+                      <p role='alert' className='text-destructive text-xs'>
+                        {t('Failed to search users')}
+                      </p>
+                    )}
+                  </div>
+
+                  <FormField
+                    control={form.control}
+                    name='inviter_id'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Linked Inviter (Optional)')}</FormLabel>
+                        <FormControl>
+                          <Combobox
+                            options={inviterOptions}
+                            value={String(field.value ?? 0)}
+                            onValueChange={(value) => {
+                              const nextValue = value ?? '0'
+                              setSelectedInviterOption(
+                                inviterOptions.find(
+                                  (option) => option.value === nextValue
+                                ) ?? null
+                              )
+                              field.onChange(Number(nextValue) || 0)
+                            }}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Optional. Unbound new accounts within the binding grace period will automatically bind this inviter when redeeming this code; existing inviters are never overwritten.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
                   />
                 </SideDrawerSection>
               </fieldset>
