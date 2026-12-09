@@ -308,3 +308,86 @@ func TestRedeemMultiUseCampaignCodeCapsUsesAndGuardsRisk(t *testing.T) {
 	_, err = Redeem(code.Key, u3.Id)
 	assert.ErrorIs(t, err, ErrRedeemFailed)
 }
+
+func TestRedeemOptionalInviterBindsEligibleUsersOnly(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(
+		&Redemption{}, &BenefitClaim{}, &UserBonusGrant{}, &UserRiskProfile{},
+		&AffiliateGraphLock{}, &AffiliateChange{}, &AffiliateAccount{}, &TopUp{},
+	))
+	for _, m := range []any{&Redemption{}, &BenefitClaim{}, &UserBonusGrant{}, &UserRiskProfile{}, &AffiliateChange{}, &AffiliateAccount{}, &TopUp{}} {
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(m).Error)
+	}
+	t.Cleanup(func() {
+		for _, m := range []any{&Redemption{}, &BenefitClaim{}, &UserBonusGrant{}, &UserRiskProfile{}, &AffiliateChange{}, &AffiliateAccount{}, &TopUp{}} {
+			require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(m).Error)
+		}
+		DB.Exec("DELETE FROM users")
+		DB.Exec("DELETE FROM logs")
+	})
+
+	now := common.GetTimestamp()
+	inviter := &User{Username: "inv-agent", DisplayName: "Agent One", Password: "pw", Email: "agent@qq.com", Status: common.UserStatusEnabled, AffCode: "AG01", CreatedAt: now - 86400*10}
+	otherInviter := &User{Username: "inv-other", DisplayName: "Other Agent", Password: "pw", Email: "other@qq.com", Status: common.UserStatusEnabled, AffCode: "AG02", CreatedAt: now - 86400*10}
+	require.NoError(t, DB.Create(inviter).Error)
+	require.NoError(t, DB.Create(otherInviter).Error)
+
+	freshUser := &User{Username: "u-fresh", Password: "pw", Email: "fresh@qq.com", Status: common.UserStatusEnabled, AffCode: "UF01", CreatedAt: now - 60}
+	boundUser := &User{Username: "u-bound", Password: "pw", Email: "bound@qq.com", Status: common.UserStatusEnabled, AffCode: "UB01", InviterId: otherInviter.Id, CreatedAt: now - 60}
+	oldUser := &User{Username: "u-old", Password: "pw", Email: "old@qq.com", Status: common.UserStatusEnabled, AffCode: "UO01", CreatedAt: now - 86400*10}
+	require.NoError(t, DB.Create(freshUser).Error)
+	require.NoError(t, DB.Create(boundUser).Error)
+	require.NoError(t, DB.Create(oldUser).Error)
+
+	code := &Redemption{
+		Name:        "agent-reply",
+		Key:         "AGENT-REPLY-01",
+		Status:      common.RedemptionCodeStatusEnabled,
+		Quota:       300000,
+		CampaignKey: BenefitTypePostReply,
+		MaxUses:     10,
+		InviterId:   inviter.Id,
+		CreatedTime: now,
+	}
+	require.NoError(t, code.Insert())
+
+	loaded, err := GetRedemptionById(code.Id)
+	require.NoError(t, err)
+	assert.Equal(t, inviter.Id, loaded.InviterId)
+	assert.Equal(t, "Agent One", loaded.InviterName)
+
+	// 1. Fresh unbound user within grace window gets quota AND binds inviter.
+	q, err := Redeem(code.Key, freshUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q)
+	var freshAfter User
+	require.NoError(t, DB.First(&freshAfter, freshUser.Id).Error)
+	assert.Equal(t, inviter.Id, freshAfter.InviterId)
+	var changeCount int64
+	require.NoError(t, DB.Model(&AffiliateChange{}).Where("user_id = ? AND new_inviter = ?", freshUser.Id, inviter.Id).Count(&changeCount).Error)
+	assert.Equal(t, int64(1), changeCount)
+
+	// 2. Already-bound user gets quota AND keeps original inviter (never overwritten).
+	q, err = Redeem(code.Key, boundUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q)
+	var boundAfter User
+	require.NoError(t, DB.First(&boundAfter, boundUser.Id).Error)
+	assert.Equal(t, otherInviter.Id, boundAfter.InviterId)
+
+	// 3. Old user past grace window gets quota without binding inviter.
+	q, err = Redeem(code.Key, oldUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q)
+	var oldAfter User
+	require.NoError(t, DB.First(&oldAfter, oldUser.Id).Error)
+	assert.Equal(t, 0, oldAfter.InviterId)
+
+	// 4. Inviter redeeming their own code gets quota without self-inviting.
+	q, err = Redeem(code.Key, inviter.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 300000, q)
+	var inviterAfter User
+	require.NoError(t, DB.First(&inviterAfter, inviter.Id).Error)
+	assert.Equal(t, 0, inviterAfter.InviterId)
+	assert.Equal(t, 1, inviterAfter.AffCount)
+}

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func GetAllRedemptions(c *gin.Context) {
@@ -111,6 +113,10 @@ func AddRedemption(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	if _, err := validateRedemptionInviter(redemption.InviterId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	maxUses := redemption.MaxUses
 	if maxUses <= 0 {
 		maxUses = 1
@@ -165,6 +171,7 @@ func AddRedemption(c *gin.Context) {
 			CampaignKey:  campaignKey,
 			MinTrustTier: redemption.MinTrustTier,
 			MaxUses:      maxUses,
+			InviterId:    redemption.InviterId,
 		}
 		err = cleanRedemption.Insert()
 		if err != nil {
@@ -180,6 +187,7 @@ func AddRedemption(c *gin.Context) {
 		"quota":        logger.FormatQuota(redemption.Quota),
 		"campaign_key": campaignKey,
 		"max_uses":     maxUses,
+		"inviter_id":   redemption.InviterId,
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -238,6 +246,11 @@ func UpdateRedemption(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
 		}
+		inviterName, err := validateRedemptionInviter(redemption.InviterId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
 		maxUses := redemption.MaxUses
 		if maxUses <= 0 {
 			maxUses = max(cleanRedemption.MaxUses, 1)
@@ -261,6 +274,8 @@ func UpdateRedemption(c *gin.Context) {
 		cleanRedemption.CampaignKey = campaignKey
 		cleanRedemption.MinTrustTier = redemption.MinTrustTier
 		cleanRedemption.MaxUses = maxUses
+		cleanRedemption.InviterId = redemption.InviterId
+		cleanRedemption.InviterName = inviterName
 	}
 	if statusOnly != "" {
 		if redemption.Status == common.RedemptionCodeStatusEnabled && cleanRedemption.UsedCount >= max(cleanRedemption.MaxUses, 1) {
@@ -301,6 +316,30 @@ func validateExpiredTime(expired int64) error {
 		return common.NewMessage("Expiration time cannot be earlier than current time")
 	}
 	return nil
+}
+
+func validateRedemptionInviter(inviterID int) (string, error) {
+	if inviterID < 0 {
+		return "", common.NewMessage("Invalid parameters")
+	}
+	if inviterID == 0 {
+		return "", nil
+	}
+	var inviter model.User
+	if err := model.DB.Select("id", "display_name", "username", "status").First(&inviter, inviterID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", common.NewMessage("Selected inviter does not exist or is disabled")
+		}
+		return "", err
+	}
+	if inviter.Status != common.UserStatusEnabled {
+		return "", common.NewMessage("Selected inviter does not exist or is disabled")
+	}
+	name := inviter.DisplayName
+	if name == "" {
+		name = inviter.Username
+	}
+	return name, nil
 }
 
 func DeleteRedemptionBatch(c *gin.Context) {

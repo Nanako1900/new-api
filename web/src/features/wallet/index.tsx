@@ -226,6 +226,7 @@ export function Wallet(props: WalletProps) {
       setRedemptionCode('')
       await fetchUser()
       await queryClient.invalidateQueries({ queryKey: ['user-bonuses'] })
+      await queryClient.invalidateQueries({ queryKey: ['affiliate'] })
     }
   }
 

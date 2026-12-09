@@ -381,13 +381,15 @@ describe('redemption drawer', () => {
     expect(updates[0]?.quota).toBe(1000001)
   })
 
-  test('preserves campaign_key, min_trust_tier, and max_uses when loading and updating a multi-use campaign redemption code', async () => {
+  test('preserves campaign_key, min_trust_tier, max_uses, and inviter_id when loading and updating a multi-use campaign redemption code', async () => {
     const original: Redemption = {
       ...redemption(5, 300000),
       campaign_key: 'join_group',
       min_trust_tier: 3,
       max_uses: 50,
       used_count: 12,
+      inviter_id: 42,
+      inviter_name: 'Alice',
     }
     const updates: Array<Record<string, unknown>> = []
     apiClient.get = async () => ({ data: { success: true, data: original } })
@@ -419,6 +421,7 @@ describe('redemption drawer', () => {
         campaign_key: 'join_group',
         min_trust_tier: 3,
         max_uses: 80,
+        inviter_id: 42,
       })
     )
   })
